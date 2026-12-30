@@ -117,7 +117,7 @@ def test_rule_based_includes_language_hint_for_non_english() -> None:
         preferred_language="hindi",
         history=[],
     )
-    assert "(hindi)" in reply.answer.lower()
+    assert "नमस्ते" in reply.answer.lower()
 
 
 def test_rule_based_no_language_hint_for_english() -> None:

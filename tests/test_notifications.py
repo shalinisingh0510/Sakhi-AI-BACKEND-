@@ -3,6 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from fastapi.testclient import TestClient
+from tests.accounts import create_admin
 
 from app.core.config import Settings
 from app.main import create_app
@@ -50,8 +51,8 @@ def test_user_can_list_notifications_and_mark_as_read(tmp_path: Path, test_db_ur
     assert unread_count_response.status_code == 200
     assert unread_count_response.json()["unread_count"] == 0
 
-    admin_response = client.post("/api/v1/auth/register", json=REGISTER_ADMIN)
-    assert admin_response.status_code == 201
+    admin_response = create_admin(client, REGISTER_ADMIN)
+    assert admin_response.status_code == 200
     admin_token = admin_response.json()["access_token"]
     admin_headers = {"Authorization": f"Bearer {admin_token}"}
 
@@ -108,8 +109,8 @@ def test_admin_can_create_notification_for_all_users(tmp_path: Path, test_db_url
     assert second_user_response.status_code == 201
     second_user_id = second_user_response.json()["user"]["id"]
 
-    admin_response = client.post("/api/v1/auth/register", json=REGISTER_ADMIN)
-    assert admin_response.status_code == 201
+    admin_response = create_admin(client, REGISTER_ADMIN)
+    assert admin_response.status_code == 200
     admin_token = admin_response.json()["access_token"]
     admin_headers = {"Authorization": f"Bearer {admin_token}"}
 
@@ -156,8 +157,8 @@ def test_notifications_persist_across_app_restart(tmp_path: Path, test_db_url: s
     user_token = user_response.json()["access_token"]
     user_headers = {"Authorization": f"Bearer {user_token}"}
 
-    admin_response = first_client.post("/api/v1/auth/register", json=REGISTER_ADMIN)
-    assert admin_response.status_code == 201
+    admin_response = create_admin(first_client, REGISTER_ADMIN)
+    assert admin_response.status_code == 200
     admin_token = admin_response.json()["access_token"]
     admin_headers = {"Authorization": f"Bearer {admin_token}"}
 
@@ -202,8 +203,8 @@ def test_user_cannot_access_other_users_notifications(tmp_path: Path, test_db_ur
     second_user_token = second_user_response.json()["access_token"]
     second_user_headers = {"Authorization": f"Bearer {second_user_token}"}
 
-    admin_response = client.post("/api/v1/auth/register", json=REGISTER_ADMIN)
-    assert admin_response.status_code == 201
+    admin_response = create_admin(client, REGISTER_ADMIN)
+    assert admin_response.status_code == 200
     admin_token = admin_response.json()["access_token"]
     admin_headers = {"Authorization": f"Bearer {admin_token}"}
 
@@ -262,8 +263,8 @@ def test_lesson_completion_creates_notification(tmp_path: Path, test_db_url: str
 def test_admin_cannot_create_notification_for_nonexistent_user(tmp_path: Path, test_db_url: str) -> None:
     client = build_client(test_db_url)
 
-    admin_response = client.post("/api/v1/auth/register", json=REGISTER_ADMIN)
-    assert admin_response.status_code == 201
+    admin_response = create_admin(client, REGISTER_ADMIN)
+    assert admin_response.status_code == 200
     admin_token = admin_response.json()["access_token"]
     admin_headers = {"Authorization": f"Bearer {admin_token}"}
 
@@ -287,8 +288,8 @@ def test_notification_metadata_validation(tmp_path: Path, test_db_url: str) -> N
     assert user_response.status_code == 201
     user_id = user_response.json()["user"]["id"]
 
-    admin_response = client.post("/api/v1/auth/register", json=REGISTER_ADMIN)
-    assert admin_response.status_code == 201
+    admin_response = create_admin(client, REGISTER_ADMIN)
+    assert admin_response.status_code == 200
     admin_token = admin_response.json()["access_token"]
     admin_headers = {"Authorization": f"Bearer {admin_token}"}
 
@@ -323,8 +324,8 @@ def test_unread_only_filtering(tmp_path: Path, test_db_url: str) -> None:
     user_token = user_response.json()["access_token"]
     user_headers = {"Authorization": f"Bearer {user_token}"}
 
-    admin_response = client.post("/api/v1/auth/register", json=REGISTER_ADMIN)
-    assert admin_response.status_code == 201
+    admin_response = create_admin(client, REGISTER_ADMIN)
+    assert admin_response.status_code == 200
     admin_token = admin_response.json()["access_token"]
     admin_headers = {"Authorization": f"Bearer {admin_token}"}
 

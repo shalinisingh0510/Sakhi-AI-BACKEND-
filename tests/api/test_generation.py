@@ -1,7 +1,8 @@
 import pytest
 from unittest.mock import MagicMock, patch
-from httpx import AsyncClient
+from httpx import AsyncClient, ASGITransport
 from app.main import app
+from app.api.v1.endpoints.admin import get_generation_service
 from app.models.learning import ResearchSource, LearningContent
 import uuid
 import json
@@ -34,7 +35,7 @@ def sample_research(db_session):
 def sample_article(db_session):
     article = LearningContent(
         id=str(uuid.uuid4()),
-        title="Mock Article",
+        title="Mock Article", author_id="test-author",
         content_type="ARTICLE",
         source_type="INTERNAL",
         category="menstrual-health",
@@ -59,8 +60,8 @@ async def test_generate_english_article(admin_token_headers, sample_research, mo
         "validation_issues": []
     }
     
-    with patch("app.api.v1.endpoints.admin.get_generation_service", return_value=mock_service):
-        async with AsyncClient(app=app, base_url="http://test") as client:
+    with patch.dict(app.dependency_overrides, {get_generation_service: lambda: mock_service}):
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
             response = await client.post(
                 f"/api/v1/admin/research/{sample_research.id}/generate",
                 headers=admin_token_headers
@@ -79,8 +80,8 @@ async def test_localize_article(admin_token_headers, sample_article, mocker):
         "validation_issues": []
     }
     
-    with patch("app.api.v1.endpoints.admin.get_generation_service", return_value=mock_service):
-        async with AsyncClient(app=app, base_url="http://test") as client:
+    with patch.dict(app.dependency_overrides, {get_generation_service: lambda: mock_service}):
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
             response = await client.post(
                 f"/api/v1/admin/learning/{sample_article.id}/localize",
                 json={"target_language": "hi"},
@@ -99,8 +100,8 @@ async def test_validate_article_failure(admin_token_headers, sample_article, moc
         "issues": ["Missing citation for statistic"]
     }
     
-    with patch("app.api.v1.endpoints.admin.get_generation_service", return_value=mock_service):
-        async with AsyncClient(app=app, base_url="http://test") as client:
+    with patch.dict(app.dependency_overrides, {get_generation_service: lambda: mock_service}):
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
             response = await client.post(
                 f"/api/v1/admin/learning/{sample_article.id}/validate",
                 headers=admin_token_headers

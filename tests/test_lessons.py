@@ -3,6 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from fastapi.testclient import TestClient
+from tests.accounts import create_admin
 
 from app.core.config import Settings
 from app.main import create_app
@@ -40,8 +41,8 @@ def test_public_lesson_catalog_exposes_seeded_content(tmp_path: Path, test_db_ur
 def test_public_lesson_search_finds_new_content(tmp_path: Path, test_db_url: str) -> None:
     client = build_client(test_db_url)
 
-    admin_response = client.post("/api/v1/auth/register", json=REGISTER_ADMIN)
-    assert admin_response.status_code == 201
+    admin_response = create_admin(client, REGISTER_ADMIN)
+    assert admin_response.status_code == 200
     admin_token = admin_response.json()["access_token"]
 
     create_response = client.post(
@@ -75,8 +76,8 @@ def test_public_lesson_search_finds_new_content(tmp_path: Path, test_db_url: str
 def test_lesson_can_return_localized_content_and_fallback(tmp_path: Path, test_db_url: str) -> None:
     client = build_client(test_db_url)
 
-    admin_response = client.post("/api/v1/auth/register", json=REGISTER_ADMIN)
-    assert admin_response.status_code == 201
+    admin_response = create_admin(client, REGISTER_ADMIN)
+    assert admin_response.status_code == 200
     admin_token = admin_response.json()["access_token"]
 
     create_response = client.post(
@@ -134,8 +135,8 @@ def test_lesson_can_return_localized_content_and_fallback(tmp_path: Path, test_d
 def test_admin_can_create_update_and_delete_lesson(tmp_path: Path, test_db_url: str) -> None:
     client = build_client(test_db_url)
 
-    admin_response = client.post("/api/v1/auth/register", json=REGISTER_ADMIN)
-    assert admin_response.status_code == 201
+    admin_response = create_admin(client, REGISTER_ADMIN)
+    assert admin_response.status_code == 200
     admin_token = admin_response.json()["access_token"]
 
     create_response = client.post(
@@ -202,8 +203,8 @@ def test_lesson_persists_across_app_instances(tmp_path: Path, test_db_url: str) 
     database_path = test_db_url
     client_one = build_client(database_path)
 
-    admin_response = client_one.post("/api/v1/auth/register", json=REGISTER_ADMIN)
-    assert admin_response.status_code == 201
+    admin_response = create_admin(client_one, REGISTER_ADMIN)
+    assert admin_response.status_code == 200
     admin_token = admin_response.json()["access_token"]
 
     create_response = client_one.post(

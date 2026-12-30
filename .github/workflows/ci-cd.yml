@@ -64,7 +64,7 @@ jobs:
           pip install pytest pytest-asyncio pytest-cov httpx
       - name: Run tests with coverage
         env:
-          SAKHI_DATABASE_PATH: sakhi_test.sqlite3  # Fallback since we use sqlite initially
+          SAKHI_TEST_DATABASE_URL: postgresql://test_user:test_password@127.0.0.1:5432/sakhi_test
         run: |
           pytest --cov=app tests/
 

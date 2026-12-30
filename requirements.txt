@@ -15,6 +15,7 @@ alembic>=1.13,<2.0
 # AI Providers & Utilities
 openai>=1.30,<2.0
 google-genai>=0.1.0
+google-auth[requests]>=2.30,<3
 beautifulsoup4>=4.12.0
 
 # Background tasks
@@ -26,6 +27,9 @@ pgvector>=0.2,<1.0
 # Image & Request Processing
 Pillow>=10.0,<11.0
 python-multipart>=0.0.9,<1.0
+stripe>=12.5,<13
+pytest-mock>=3.14
+pytest-asyncio>=0.24
 
 # Observability and Telemetry
 sentry-sdk[fastapi]>=2.0,<3.0

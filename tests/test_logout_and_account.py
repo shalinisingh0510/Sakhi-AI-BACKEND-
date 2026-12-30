@@ -145,8 +145,8 @@ def test_account_deletion_requires_authentication(tmp_path: Path, test_db_url: s
     assert resp.status_code == 401
 
 
-def test_account_deletion_persists_across_restart(tmp_path: Path) -> None:
-    db = tmp_path / "delete-persist.sqlite3"
+def test_account_deletion_persists_across_restart(test_db_url: str) -> None:
+    db = test_db_url
     client = build_client(db)
 
     reg = client.post("/api/v1/auth/register", json=REGISTER_USER)

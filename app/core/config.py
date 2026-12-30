@@ -16,6 +16,7 @@ class Settings(BaseSettings):
     cors_origins: str | list[str] = Field(
         default_factory=lambda: [
             "http://localhost:3000",
+            "http://localhost:3003",
             "http://127.0.0.1:3000",
             "http://localhost:5173",
             "http://127.0.0.1:5173",
@@ -59,6 +60,10 @@ class Settings(BaseSettings):
         default=SecretStr("dev-secret-change-me"),
         validation_alias=AliasChoices("JWT_SECRET", "SAKHI_SECRET_KEY"),
     )
+    stripe_secret_key: SecretStr = SecretStr("")
+    stripe_webhook_secret: SecretStr = SecretStr("")
+    google_client_id: str = ""
+    frontend_url: str = "http://localhost:3003"
     access_token_minutes: int = 60
     refresh_token_days: int = 7
     rate_limit_requests_per_minute: int = 60
@@ -92,7 +97,7 @@ class Settings(BaseSettings):
     stt_max_audio_size_mb: int = 25
     stt_timeout_seconds: int = 60
     stt_supported_languages: str | list[str] = Field(
-        default_factory=lambda: ["en", "hi", "mr"]
+        default_factory=lambda: ["en", "hi", "mr", "ta", "te", "kn", "bn", "or", "gu", "pa"]
     )
     stt_rate_limit_per_minute: int = 10
 

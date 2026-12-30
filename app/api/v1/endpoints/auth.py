@@ -1,7 +1,12 @@
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import BackgroundTasks, APIRouter, Depends, HTTPException, Request, status
 
+import hashlib
+import secrets
+from pydantic import BaseModel, Field
+from app.core.security import hash_password
+from app.services.email import EmailMessage
 from app.api.dependencies import get_auth_service, get_current_user
 from app.schemas.auth import (
     AnonymousAuthRequest,
@@ -40,6 +45,58 @@ def _session_to_response(session) -> AuthResponse:
         expires_in_seconds=session.expires_in_seconds,
         refresh_expires_in_seconds=session.refresh_expires_in_seconds,
     )
+
+
+class RecoveryEmail(BaseModel):
+    email: str = Field(min_length=5, max_length=254)
+
+
+class PasswordReset(BaseModel):
+    token: str = Field(min_length=40, max_length=128)
+    password: str = Field(min_length=8, max_length=128)
+
+
+def _send_reset(state, email: str):
+    value = secrets.token_urlsafe(32)
+    digest = hashlib.sha256(value.encode()).hexdigest()
+    with state.db_pool.connection() as conn:
+        recipient = conn.execute("""
+            INSERT INTO password_resets (user_id, digest, expires_at)
+            SELECT id, %s, now() + interval '20 minutes' FROM users
+            WHERE email=%s AND is_deleted=0 AND is_anonymous=0
+            ON CONFLICT (user_id) DO UPDATE SET digest=EXCLUDED.digest, expires_at=EXCLUDED.expires_at
+            WHERE password_resets.expires_at < now() + interval '19 minutes'
+            RETURNING user_id
+        """, (digest, email)).fetchone()
+    if recipient:
+        link = state.settings.frontend_url.rstrip("/") + "/forgot-password#token=" + value
+        state.email_service.send_private(EmailMessage(
+            to=email, subject="Reset your Sakhi AI password",
+            body_text=f"Use this link within 20 minutes to reset your password. {link}",
+        ))
+
+
+@router.post("/forgot-password")
+def forgot_password(payload: RecoveryEmail, request: Request, background: BackgroundTasks):
+    state = request.app.state
+    if not state.email_service.can_send_private:
+        raise HTTPException(503, "Password recovery email is currently unavailable.")
+    background.add_task(_send_reset, state, payload.email.strip().lower())
+    return {"message": "If the account exists, a reset link will be sent."}
+
+
+@router.post("/reset-password", status_code=204)
+def reset_password(payload: PasswordReset, request: Request) -> None:
+    if len(payload.password.strip()) < 8:
+        raise HTTPException(422, "Use at least eight characters.")
+    digest = hashlib.sha256(payload.token.encode()).hexdigest()
+    with request.app.state.db_pool.connection() as conn, conn.transaction():
+        row = conn.execute("DELETE FROM password_resets WHERE digest=%s AND expires_at > now() "
+                           "RETURNING user_id", (digest,)).fetchone()
+        if not row:
+            raise HTTPException(400, "Invalid or expired reset link.")
+        conn.execute("UPDATE users SET password_hash=%s, session_version=session_version+1 WHERE id=%s",
+                     (hash_password(payload.password.strip()), row[0]))
 
 
 @router.post("/register", response_model=AuthResponse, status_code=status.HTTP_201_CREATED)
@@ -84,10 +141,6 @@ def google_auth(
     try:
         session = auth_service.login_or_register_google(
             credential=payload.credential,
-            code=payload.code,
-            email=payload.email,
-            name=payload.name,
-            role=payload.role,
         )
     except AuthError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
@@ -174,18 +227,29 @@ def convert_anonymous_session(
 @router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)
 def logout(
     request: Request,
-    current_user: StoredUser = Depends(get_current_user),
+    payload: RefreshRequest | None = None,
     auth_service: AuthService = Depends(get_auth_service),
 ) -> None:
-    """
-    Revoke the current access token immediately.
-    Subsequent requests with the same token will receive 401.
-    Returns 204 on success.
-    """
-    authorization = request.headers.get("authorization", "")
-    _, _, token = authorization.partition(" ")
-    if token.strip():
+    """Revoke a valid session pair, including refresh after access expiry."""
+    scheme, _, token = request.headers.get("authorization", "").partition(" ")
+    owner = None
+    if scheme.lower() == "bearer" and token.strip():
+        try:
+            owner = auth_service.resolve_current_user(access_token=token.strip())
+        except InvalidTokenError:
+            pass
+    refreshed = None
+    if payload:
+        try:
+            refreshed = auth_service.resolve_current_user(refresh_token=payload.refresh_token, token_type="refresh")
+        except InvalidTokenError:
+            pass
+    if not owner and not refreshed:
+        raise HTTPException(401, "Valid authentication is required.")
+    if owner:
         auth_service.logout(access_token=token.strip())
+    if payload and refreshed and (not owner or owner.id == refreshed.id):
+        auth_service.logout(access_token=payload.refresh_token)
 
 
 @router.get("/me", response_model=PublicUser)

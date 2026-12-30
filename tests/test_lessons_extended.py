@@ -4,6 +4,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from fastapi.testclient import TestClient
+from tests.accounts import create_admin
 
 from app.core.config import Settings
 from app.main import create_app
@@ -22,8 +23,8 @@ def build_client(database_url: str) -> TestClient:
 
 
 def _admin_token(client: TestClient) -> str:
-    resp = client.post("/api/v1/auth/register", json=REGISTER_ADMIN)
-    assert resp.status_code == 201
+    resp = create_admin(client, REGISTER_ADMIN)
+    assert resp.status_code == 200
     return resp.json()["access_token"]
 
 

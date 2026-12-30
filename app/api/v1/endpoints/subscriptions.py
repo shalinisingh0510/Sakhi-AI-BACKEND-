@@ -12,14 +12,29 @@ from app.schemas.subscription import (
     UserSubscriptionResponse,
 )
 from app.services.auth import StoredUser
-from app.services.subscriptions.mock_provider import MockPaymentProvider
-from app.services.subscriptions.subscription_service import PlanNotFoundError, SubscriptionNotFoundError, SubscriptionService
+from app.services.subscriptions.subscription_service import SubscriptionService
+from starlette.concurrency import run_in_threadpool
 
 router = APIRouter(prefix="/subscriptions", tags=["subscriptions"])
 
-def get_subscription_service(db: Session = Depends(get_db)) -> SubscriptionService:
-    provider = MockPaymentProvider()
-    return SubscriptionService(db, provider)
+
+def get_subscription_service(request: Request, db: Session = Depends(get_db)) -> SubscriptionService:
+    return SubscriptionService(db, request.app.state.settings)
+
+
+@router.get("/access")
+def access(current_user: StoredUser = Depends(get_current_user),
+           service: SubscriptionService = Depends(get_subscription_service)):
+    return service.access(current_user)
+
+
+def require_chat_access(current_user: StoredUser = Depends(get_current_user),
+                        service: SubscriptionService = Depends(get_subscription_service)):
+    if current_user.is_anonymous:
+        state = service.access(current_user)
+        if not state["paid"] and not state["remaining"]:
+            raise HTTPException(402, "Anonymous trial expired. Link a free account or subscribe.")
+    return current_user
 
 
 @router.get("/plans", response_model=List[SubscriptionPlanResponse])
@@ -47,11 +62,7 @@ def create_checkout(
     service: SubscriptionService = Depends(get_subscription_service),
 ):
     """Create a checkout session for a plan."""
-    try:
-        url = service.create_checkout(current_user.id, request.plan_id)
-        return CheckoutResponse(checkout_url=url, transaction_id="mock_tx")
-    except PlanNotFoundError:
-        raise HTTPException(status_code=404, detail="Plan not found")
+    return service.create_checkout(current_user, request.plan_id)
 
 
 @router.post("/cancel", response_model=UserSubscriptionResponse)
@@ -60,10 +71,7 @@ def cancel_subscription(
     service: SubscriptionService = Depends(get_subscription_service),
 ):
     """Cancel the current subscription."""
-    try:
-        return service.cancel_subscription(current_user.id)
-    except SubscriptionNotFoundError:
-        raise HTTPException(status_code=404, detail="No active subscription found")
+    return service.cancel_subscription(current_user.id)
 
 
 @router.post("/webhook")
@@ -72,12 +80,6 @@ async def webhook_handler(
     service: SubscriptionService = Depends(get_subscription_service),
 ):
     """Handle incoming webhooks from the payment provider."""
-    # In a real scenario, we'd verify the signature header
-    payload = await request.body()
-    signature = request.headers.get("x-mock-signature", "mock")
-    
-    try:
-        service.handle_webhook(payload, signature)
-        return {"status": "success"}
-    except Exception as e:
-        raise HTTPException(status_code=400, detail=str(e))
+    await run_in_threadpool(service.handle_webhook, await request.body(),
+                            request.headers.get("stripe-signature", ""))
+    return {"status": "success"}

@@ -3,6 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from fastapi.testclient import TestClient
+from tests.accounts import create_admin
 
 from app.core.config import Settings
 from app.main import create_app
@@ -27,6 +28,10 @@ def build_client(database_url: str) -> TestClient:
 
 
 def _register_and_token(client: TestClient, payload: dict) -> str:
+    if payload.get("role") == "admin":
+        admin = create_admin(client, payload)
+        assert admin.status_code == 200
+        return admin.json()["access_token"]
     response = client.post("/api/v1/auth/register", json=payload)
     assert response.status_code == 201
     return response.json()["access_token"]

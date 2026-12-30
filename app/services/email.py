@@ -34,6 +34,7 @@ class EmailMessage:
     subject: str
     body_text: str
     body_html: str | None = None
+    private: bool = False
 
 
 class EmailBackendProtocol(Protocol):
@@ -102,6 +103,8 @@ class SMTPEmailBackend:
             logger.warning(
                 "SMTP send failed (%s). Falling back to console backend.", exc
             )
+            if message.private:
+                return False
             return self._fallback.send(message)
 
 
@@ -113,6 +116,14 @@ class EmailService:
 
     def __init__(self, backend: EmailBackendProtocol) -> None:
         self._backend = backend
+
+    @property
+    def can_send_private(self) -> bool:
+        return isinstance(self._backend, SMTPEmailBackend)
+
+    def send_private(self, message: EmailMessage) -> bool:
+        message.private = True
+        return self.can_send_private and self._backend.send(message)
 
     def send_welcome(self, *, to: str, name: str) -> bool:
         return self._backend.send(

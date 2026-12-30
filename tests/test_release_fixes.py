@@ -1,0 +1,135 @@
+from datetime import date, datetime, timedelta, timezone
+from unittest.mock import Mock
+from types import SimpleNamespace
+
+import pytest
+from fastapi.testclient import TestClient
+from pydantic import SecretStr
+from sqlalchemy import text
+
+from app.main import app
+from app.api.v1.endpoints.voice import get_stt_service
+from app.services.email import SMTPEmailBackend
+from app.models.subscription import SubscriptionPlan
+
+BASE = "/api/v1"
+ACCOUNT = {"email": "test@example.com", "name": "Test", "password": "test-pass-123"}
+
+
+@pytest.fixture
+def client():
+    return TestClient(app, base_url="http://test")
+
+
+def register(client):
+    response = client.post(BASE + "/auth/register", json=ACCOUNT)
+    assert response.status_code == 201
+    return response.json()
+
+
+def headers(session):
+    return {"Authorization": "Bearer " + session["access_token"]}
+
+
+def test_public_identity_boundaries(client, monkeypatch):
+    assert client.post(BASE + "/auth/register", json={**ACCOUNT, "role": "admin"}).status_code == 422
+    assert client.post(BASE + "/auth/google", json={"email": ACCOUNT["email"]}).status_code == 422
+    assert client.get(BASE + "/auth/me", headers={"Authorization": "Bearer demo-token-123"}).status_code == 401
+    monkeypatch.setattr(app.state.settings, "google_client_id", "client-id")
+    verifier = Mock(return_value={"email_verified": False, "email": ACCOUNT["email"], "sub": "abc"})
+    monkeypatch.setattr("google.oauth2.id_token.verify_oauth2_token", verifier)
+    assert client.post(BASE + "/auth/google", json={"credential": "test"}).status_code == 400
+    verifier.return_value["email_verified"] = True
+    assert client.post(BASE + "/auth/google", json={"credential": "test"}).json()["user"]["role"] == "user"
+    assert verifier.call_args.kwargs["audience"] == "client-id"
+
+
+def test_atomic_onboarding_age_and_erasure(client, db):
+    session = register(client)
+    auth = headers(session)
+    url = BASE + "/health-profile/onboarding"
+    today = date.today()
+    payload = {
+        "profile": {"date_of_birth": str(today - timedelta(days=13 * 365))},
+        "period": {"start_date": str(today - timedelta(days=5)), "flow": "SPOTTING",
+                   "notes": '{"moods":["calm"],"symptoms":["cramps"]}'},
+        "conditions": [{"condition_code": "ANEMIA", "display_name": "Anemia"}],
+    }
+    assert client.post(url, headers=auth, json=payload).status_code == 422
+    payload["profile"] = {"date_of_birth": "2000-05-05", "cycle_tracking_enabled": False}
+    assert client.post(url, headers=auth, json=payload).status_code == 403
+    assert client.get(BASE + "/health-profile", headers=auth).status_code == 404
+    payload["profile"]["cycle_tracking_enabled"] = True
+    response = client.post(url, headers=auth, json=payload)
+    assert response.status_code == 201, response.text
+    logs = client.get(BASE + "/cycles/periods", headers=auth).json()
+    assert logs[0]["flow"] == "SPOTTING" and logs[0]["notes"] == payload["period"]["notes"]
+    assert len(client.get(BASE + "/health-profile/conditions", headers=auth).json()) == 1
+    assert client.delete(BASE + "/auth/me", headers=auth).status_code == 204
+    for table in ("period_logs", "menstrual_cycles", "cycle_predictions", "health_profiles", "health_conditions", "users"):
+        assert db.scalar(text(f"SELECT count(*) FROM {table}")) == 0
+
+
+def test_password_recovery_single_use_and_session_revocation(client, monkeypatch):
+    session = register(client)
+    mail = Mock(spec=SMTPEmailBackend)
+    monkeypatch.setattr(app.state.email_service, "_backend", mail)
+    response = client.post(BASE + "/auth/forgot-password", json={"email": ACCOUNT["email"]})
+    assert response.status_code == 200
+    token = mail.send.call_args.args[0].body_text.split("#token=")[1]
+    body = {"token": token, "password": "my-new-password"}
+    assert client.post(BASE + "/auth/reset-password", json=body).status_code == 204
+    assert client.post(BASE + "/auth/reset-password", json=body).status_code == 400
+    assert client.get(BASE + "/auth/me", headers=headers(session)).status_code == 401
+    assert client.post(BASE + "/auth/refresh", json={"refresh_token": session["refresh_token"]}).status_code == 401
+    assert client.post(BASE + "/auth/login", json={**ACCOUNT, "password": body["password"]}).status_code == 200
+
+
+def test_voice_and_logout_pair(client, monkeypatch):
+    session = register(client)
+    auth = headers(session)
+    monkeypatch.setitem(app.dependency_overrides, get_stt_service, lambda: Mock(transcribe=Mock(return_value="hello")))
+    response = client.post(BASE + "/chat/voice/transcribe", headers=auth, files={"file": ("voice.webm", b"abc", "audio/webm")})
+    assert response.json()["text"] == "hello"
+    body = {"refresh_token": session["refresh_token"]}
+    assert client.post(BASE + "/auth/logout", headers=auth, json=body).status_code == 204
+    assert client.post(BASE + "/auth/refresh", json=body).status_code == 401
+    assert client.get(BASE + "/auth/me", headers=auth).status_code == 401
+
+
+def test_trial_and_verified_billing(client, db, monkeypatch):
+    session = client.post(BASE + "/auth/anonymous", json={}).json()
+    auth = headers(session)
+    user_id = session["user"]["id"]
+    url = BASE + "/subscriptions"
+    assert client.get(url + "/access", headers=auth).json()["remaining"] > 0
+    db.execute(text("UPDATE users SET created_at=:ts WHERE id=:uid"),
+               {"ts": (datetime.now(timezone.utc) - timedelta(minutes=15)).isoformat(), "uid": user_id})
+    db.add(SubscriptionPlan(id="monthly", price=99, currency="INR", name="Pro", interval="month"))
+    db.commit()
+    assert client.post(BASE + "/conversations", headers=auth, json={"initial_message": "Hello"}).status_code == 402
+    monkeypatch.setattr(app.state.settings, "stripe_secret_key", SecretStr("test"))
+    monkeypatch.setattr(app.state.settings, "stripe_webhook_secret", SecretStr("test"))
+    assert client.post(url + "/webhook", json={}).status_code == 400
+    checkout = Mock(return_value=SimpleNamespace(url="https://checkout.stripe.com/test", id="checkout"))
+    monkeypatch.setattr("stripe.checkout.Session.create", checkout)
+    assert client.post(url + "/checkout", headers=auth, json={"plan_id": "monthly"}).json()["transaction_id"] == "checkout"
+    assert not client.get(url + "/access", headers=auth).json()["paid"]
+    event = SimpleNamespace(type="customer.subscription.created", data=SimpleNamespace(object=SimpleNamespace(id="sub")))
+    monkeypatch.setattr("stripe.Webhook.construct_event", Mock(return_value=event))
+    import stripe
+    obj = stripe.Subscription.construct_from({
+        "metadata": {"user_id": user_id, "plan_id": "monthly"}, "id": "sub", "status": "active",
+        "items": {"data": [{"price": {"currency": "inr", "unit_amount": 9900, "recurring": {"interval": "month"}},
+                             "current_period_end": int(datetime.now(timezone.utc).timestamp()) + 3600}]},
+    }, "test")
+    monkeypatch.setattr("stripe.Subscription.retrieve", Mock(return_value=obj))
+    assert client.post(url + "/webhook", json={}).status_code == 200
+    assert client.get(url + "/access", headers=auth).json()["paid"]
+
+
+def test_logout_revokes_refresh_even_after_access_expires(client):
+    session = register(client)
+    body = {"refresh_token": session["refresh_token"]}
+    assert client.post(BASE + "/auth/logout", headers={"Authorization": "Bearer expired"}, json=body).status_code == 204
+    assert client.post(BASE + "/auth/refresh", json=body).status_code == 401

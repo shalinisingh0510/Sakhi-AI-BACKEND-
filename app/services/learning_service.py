@@ -724,7 +724,7 @@ class LearningService:
             "module_progress": module_progress
         }
 
-    def get_related_content(self, content_id: str, limit: int = 4) -> List[LearningContent]:
+    def get_related_content(self, content_id: str, limit: int = 4, audience: str = "TEEN") -> List[LearningContent]:
         content = self.get_content(content_id)
         if not content:
             return []
@@ -733,6 +733,7 @@ class LearningService:
         filters = [
             LearningContent.status == "PUBLISHED",
             LearningContent.id != content_id,
+            LearningContent.audience.in_(["ALL", audience]),
         ]
         if content.topic_id:
             filters.append(LearningContent.topic_id == content.topic_id)

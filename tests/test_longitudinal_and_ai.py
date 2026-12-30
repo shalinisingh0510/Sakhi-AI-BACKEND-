@@ -29,7 +29,11 @@ def test_context_router_scopes():
     scopes3 = HealthContextRouter.determine_scopes("Who is the prime minister of India?")
     assert len(scopes3) == 0
 
-def test_ai_privacy_bounds(client: TestClient):
-    # This is a conceptual test verifying the prompt boundaries
-    # Actual E2E requires a mock DB and AI Provider
-    pass
+def test_ai_privacy_bounds(db):
+    from app.services.ai_context.context_builder import HealthContextBuilder
+    from app.models.health_profile import HealthProfile
+    from datetime import date
+    db.add(HealthProfile(id="private", user_id="private", date_of_birth=date(2000, 1, 1),
+                         ai_health_personalization_enabled=False))
+    db.commit()
+    assert not HealthContextBuilder(db, "private").build_context(["PROFILE"])

@@ -1,7 +1,7 @@
 from __future__ import annotations
 import logging
 from typing import Protocol
-import httpx
+from fastapi import HTTPException
 
 from app.core.config import get_settings
 
@@ -10,11 +10,6 @@ logger = logging.getLogger(__name__)
 class SpeechToTextService(Protocol):
     def transcribe(self, audio_file_path: str, filename: str, language: str | None = None) -> str:
         ...
-
-class MockSTTService:
-    def transcribe(self, audio_file_path: str, filename: str, language: str | None = None) -> str:
-        logger.info(f"Mock STT transcribing {filename} (lang={language}) from {audio_file_path}")
-        return "मुझे पिछले दो महीने से पीरियड अनियमित हो रहे हैं"
 
 class OpenAICompatibleSTTService:
     def __init__(self, api_key: str, base_url: str | None, model: str):
@@ -50,8 +45,7 @@ def get_stt_service() -> SpeechToTextService:
     if provider == "groq":
         api_key = settings.groq_api_key.get_secret_value() if settings.groq_api_key else None
         if not api_key:
-            logger.warning("Groq API key missing. Falling back to Mock STT.")
-            return MockSTTService()
+            raise HTTPException(503, "Speech transcription is unavailable.")
         return OpenAICompatibleSTTService(
             api_key=api_key,
             base_url="https://api.groq.com/openai/v1",
@@ -60,13 +54,12 @@ def get_stt_service() -> SpeechToTextService:
     elif provider == "openai":
         api_key = settings.openai_api_key.get_secret_value() if settings.openai_api_key else None
         if not api_key:
-            logger.warning("OpenAI API key missing. Falling back to Mock STT.")
-            return MockSTTService()
+            raise HTTPException(503, "Speech transcription is unavailable.")
         return OpenAICompatibleSTTService(
             api_key=api_key,
             base_url=None,
             model=settings.stt_model
         )
     else:
-        return MockSTTService()
+        raise HTTPException(503, "Speech transcription is unavailable.")
 

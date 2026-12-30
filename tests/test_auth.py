@@ -3,6 +3,7 @@
 from pathlib import Path
 
 from fastapi.testclient import TestClient
+from tests.accounts import create_admin
 
 from app.core.config import Settings
 from app.main import create_app
@@ -114,8 +115,8 @@ def test_admin_route_requires_admin_role(tmp_path: Path, test_db_url: str) -> No
 def test_admin_route_allows_admin_role(tmp_path: Path, test_db_url: str) -> None:
     client = build_client(test_db_url)
 
-    register_response = client.post("/api/v1/auth/register", json=REGISTER_ADMIN)
-    assert register_response.status_code == 201
+    register_response = create_admin(client, REGISTER_ADMIN)
+    assert register_response.status_code == 200
 
     access_token = register_response.json()["access_token"]
     admin_response = client.get(
@@ -133,8 +134,8 @@ def test_admin_can_list_users_and_change_role(tmp_path: Path, test_db_url: str) 
     assert user_response.status_code == 201
     user_id = user_response.json()["user"]["id"]
 
-    admin_response = client.post("/api/v1/auth/register", json=REGISTER_ADMIN)
-    assert admin_response.status_code == 201
+    admin_response = create_admin(client, REGISTER_ADMIN)
+    assert admin_response.status_code == 200
     admin_token = admin_response.json()["access_token"]
 
     list_response = client.get(

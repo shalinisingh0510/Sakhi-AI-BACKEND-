@@ -3,6 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from fastapi.testclient import TestClient
+from tests.accounts import create_admin
 
 from app.core.config import Settings
 from app.main import create_app
@@ -96,8 +97,8 @@ def test_admin_can_get_platform_overview(tmp_path: Path, test_db_url: str) -> No
     user_response = client.post("/api/v1/auth/register", json=REGISTER_USER)
     assert user_response.status_code == 201
 
-    admin_response = client.post("/api/v1/auth/register", json=REGISTER_ADMIN)
-    assert admin_response.status_code == 201
+    admin_response = create_admin(client, REGISTER_ADMIN)
+    assert admin_response.status_code == 200
     admin_token = admin_response.json()["access_token"]
     admin_headers = {"Authorization": f"Bearer {admin_token}"}
 
@@ -218,8 +219,8 @@ def test_admin_can_get_event_breakdown(tmp_path: Path, test_db_url: str) -> None
         headers=user_headers,
     )
 
-    admin_response = client.post("/api/v1/auth/register", json=REGISTER_ADMIN)
-    assert admin_response.status_code == 201
+    admin_response = create_admin(client, REGISTER_ADMIN)
+    assert admin_response.status_code == 200
     admin_token = admin_response.json()["access_token"]
     admin_headers = {"Authorization": f"Bearer {admin_token}"}
 
@@ -248,8 +249,8 @@ def test_admin_can_get_daily_activity(tmp_path: Path, test_db_url: str) -> None:
             headers=user_headers,
         )
 
-    admin_response = client.post("/api/v1/auth/register", json=REGISTER_ADMIN)
-    assert admin_response.status_code == 201
+    admin_response = create_admin(client, REGISTER_ADMIN)
+    assert admin_response.status_code == 200
     admin_token = admin_response.json()["access_token"]
     admin_headers = {"Authorization": f"Bearer {admin_token}"}
 
@@ -294,8 +295,8 @@ def test_admin_can_get_top_users(tmp_path: Path, test_db_url: str) -> None:
             headers=second_user_headers,
         )
 
-    admin_response = client.post("/api/v1/auth/register", json=REGISTER_ADMIN)
-    assert admin_response.status_code == 201
+    admin_response = create_admin(client, REGISTER_ADMIN)
+    assert admin_response.status_code == 200
     admin_token = admin_response.json()["access_token"]
     admin_headers = {"Authorization": f"Bearer {admin_token}"}
 
@@ -325,8 +326,8 @@ def test_admin_can_get_full_analytics_report(tmp_path: Path, test_db_url: str) -
         headers=user_headers,
     )
 
-    admin_response = client.post("/api/v1/auth/register", json=REGISTER_ADMIN)
-    assert admin_response.status_code == 201
+    admin_response = create_admin(client, REGISTER_ADMIN)
+    assert admin_response.status_code == 200
     admin_token = admin_response.json()["access_token"]
     admin_headers = {"Authorization": f"Bearer {admin_token}"}
 

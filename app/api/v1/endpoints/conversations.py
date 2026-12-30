@@ -1,4 +1,5 @@
 from __future__ import annotations
+from app.api.v1.endpoints.subscriptions import require_chat_access
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 
@@ -32,7 +33,7 @@ def list_conversations(
 @router.post("", response_model=ConversationDetail, status_code=status.HTTP_201_CREATED)
 def create_conversation(
     payload: CreateConversationRequest,
-    current_user: StoredUser = Depends(get_current_user),
+    current_user: StoredUser = Depends(require_chat_access),
     ai_service: AIService = Depends(get_ai_service),
     db: Session = Depends(get_db),
 ) -> ConversationDetail:
@@ -77,7 +78,7 @@ def get_conversation(
 def send_message(
     conversation_id: str,
     payload: SendMessageRequest,
-    current_user: StoredUser = Depends(get_current_user),
+    current_user: StoredUser = Depends(require_chat_access),
     ai_service: AIService = Depends(get_ai_service),
     db: Session = Depends(get_db),
 ) -> ConversationDetail:

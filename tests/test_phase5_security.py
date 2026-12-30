@@ -5,7 +5,9 @@ from uuid import uuid4
 from sqlalchemy.orm import Session
 from sqlalchemy import select
 
-from app.models.auth import User
+from app.services.auth import StoredUser as User
+from app.main import app
+from app.models.health_profile import HealthProfile
 from app.models.learning import LearningContent, LearningProgress, LearningBookmark, Topic, Subtopic
 
 # Setup fixture utilities (assuming standard pytest-asyncio and app integration)
@@ -20,10 +22,10 @@ def test_topic(db: Session):
 
 @pytest.fixture
 def teen_user(db: Session):
-    user = User(email=f"teen_{uuid4()}@test.com", password_hash="dummy", role="user", age=15)
-    db.add(user)
+    user = app.state.auth_store.create_user(name="teen", email=f"{uuid4()}@test.com",
+                                            password="testpass123", role="user")
+    db.add(HealthProfile(id=str(uuid4()), user_id=user.id, date_of_birth=datetime(datetime.now().year-15, 1, 1).date()))
     db.commit()
-    db.refresh(user)
     return user
 
 @pytest.fixture
@@ -32,10 +34,10 @@ def teen_user_token(client_token_factory, teen_user):
 
 @pytest.fixture
 def adult_user(db: Session):
-    user = User(email=f"adult_{uuid4()}@test.com", password_hash="dummy", role="user", age=25)
-    db.add(user)
+    user = app.state.auth_store.create_user(name="adult", email=f"{uuid4()}@test.com",
+                                            password="testpass123", role="user")
+    db.add(HealthProfile(id=str(uuid4()), user_id=user.id, date_of_birth=datetime(datetime.now().year-25, 1, 1).date()))
     db.commit()
-    db.refresh(user)
     return user
 
 @pytest.fixture
@@ -44,10 +46,10 @@ def adult_user_token(client_token_factory, adult_user):
 
 @pytest.fixture
 def admin_user(db: Session):
-    user = User(email=f"admin_{uuid4()}@test.com", password_hash="dummy", role="admin", age=30)
-    db.add(user)
+    user = app.state.auth_store.create_user(name="admin", email=f"{uuid4()}@test.com",
+                                            password="testpass123", role="admin")
+    db.add(HealthProfile(id=str(uuid4()), user_id=user.id, date_of_birth=datetime(datetime.now().year-30, 1, 1).date()))
     db.commit()
-    db.refresh(user)
     return user
 
 @pytest.fixture
@@ -62,7 +64,7 @@ def adult_content(db: Session, admin_user: User, test_topic: Topic):
         title="Adult Content",
         description="Only for adults",
         content_type="ARTICLE",
-        source_type="ORIGINAL",
+        source_type="INTERNAL", category="health",
         status="PUBLISHED",
         audience="ADULT",
         language="en"
@@ -80,7 +82,7 @@ def draft_content(db: Session, admin_user: User, test_topic: Topic):
         title="Draft Content",
         description="Draft",
         content_type="ARTICLE",
-        source_type="ORIGINAL",
+        source_type="INTERNAL", category="health",
         status="DRAFT",
         audience="ALL",
         language="en"
@@ -121,7 +123,7 @@ async def test_normal_user_calling_admin_research(
 ):
     """Normal user calling admin research (Must 403)"""
     headers = {"Authorization": f"Bearer {adult_user_token['access_token']}"}
-    response = await async_client.post("/api/v1/admin/research/analyze", json={"url": "https://example.com"}, headers=headers)
+    response = await async_client.post("/api/v1/admin/research/ingest", json={"url": "https://example.com"}, headers=headers)
     assert response.status_code == 403
 
 @pytest.mark.asyncio
@@ -130,7 +132,7 @@ async def test_normal_user_calling_generation(
 ):
     """Normal user calling AI generation (Must 403)"""
     headers = {"Authorization": f"Bearer {adult_user_token['access_token']}"}
-    response = await async_client.post("/api/v1/admin/learning/generate", json={
+    response = await async_client.post("/api/v1/admin/research/test-id/generate", json={
         "topic_id": test_topic.id,
         "audience": "ALL",
         "language": "en",
@@ -178,12 +180,12 @@ async def test_ssrf_invalid_source_url(
     headers = {"Authorization": f"Bearer {admin_user_token['access_token']}"}
     
     # Try localhost
-    response = await async_client.post("/api/v1/admin/research/analyze", json={"url": "http://127.0.0.1:8000"}, headers=headers)
+    response = await async_client.post("/api/v1/admin/research/ingest", json={"url": "http://127.0.0.1:8000"}, headers=headers)
     assert response.status_code == 403
     assert "internal/private IPs" in response.text
     
     # Try invalid scheme
-    response = await async_client.post("/api/v1/admin/research/analyze", json={"url": "file:///etc/passwd"}, headers=headers)
+    response = await async_client.post("/api/v1/admin/research/ingest", json={"url": "file:///etc/passwd"}, headers=headers)
     assert response.status_code == 400
     assert "Invalid URL scheme" in response.text
 
@@ -199,7 +201,7 @@ async def test_related_content_restrictions(
         title="Teen Content",
         description="For teens",
         content_type="ARTICLE",
-        source_type="ORIGINAL",
+        source_type="INTERNAL", category="health",
         status="PUBLISHED",
         audience="TEEN",
         language="en"

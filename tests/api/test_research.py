@@ -1,11 +1,11 @@
 import pytest
-from httpx import AsyncClient
+from httpx import AsyncClient, ASGITransport
 from app.main import app
 from app.services.research_service import ResearchService
 
 @pytest.mark.asyncio
 async def test_ssrf_protection_localhost(admin_token_headers):
-    async with AsyncClient(app=app, base_url="http://test") as client:
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
         response = await client.post(
             "/api/v1/admin/research/ingest",
             headers=admin_token_headers,
@@ -16,7 +16,7 @@ async def test_ssrf_protection_localhost(admin_token_headers):
 
 @pytest.mark.asyncio
 async def test_ssrf_protection_aws_metadata(admin_token_headers):
-    async with AsyncClient(app=app, base_url="http://test") as client:
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
         response = await client.post(
             "/api/v1/admin/research/ingest",
             headers=admin_token_headers,
@@ -27,7 +27,7 @@ async def test_ssrf_protection_aws_metadata(admin_token_headers):
 
 @pytest.mark.asyncio
 async def test_invalid_scheme(admin_token_headers):
-    async with AsyncClient(app=app, base_url="http://test") as client:
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
         response = await client.post(
             "/api/v1/admin/research/ingest",
             headers=admin_token_headers,

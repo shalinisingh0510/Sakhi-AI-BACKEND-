@@ -17,12 +17,12 @@ class CapturingEmailBackend:
         return True
 
 
-def build_service(database_path: Path) -> tuple[NotificationService, SQLiteAuthStore, CapturingEmailBackend]:
-    settings = Settings(database_path=database_path)
-    auth_store = SQLiteAuthStore(database_path)
+def build_service(database_path) -> tuple[NotificationService, PostgresAuthStore, CapturingEmailBackend]:
+    settings = Settings()
+    auth_store = PostgresAuthStore(database_path)
     backend = CapturingEmailBackend()
     email_service = EmailService(backend=backend)
-    notification_store = SQLiteNotificationStore(database_path)
+    notification_store = PostgresNotificationStore(database_path)
     service = NotificationService(
         settings,
         store=notification_store,
@@ -32,8 +32,8 @@ def build_service(database_path: Path) -> tuple[NotificationService, SQLiteAuthS
     return service, auth_store, backend
 
 
-def test_single_notification_sends_email_to_recipient(tmp_path: Path) -> None:
-    service, auth_store, backend = build_service(tmp_path / "email-notifications.sqlite3")
+def test_single_notification_sends_email_to_recipient(db_pool_session) -> None:
+    service, auth_store, backend = build_service(db_pool_session)
     user = auth_store.create_user(
         name="Asha Verma",
         email="asha.verma@sakhi.ai",
@@ -58,8 +58,8 @@ def test_single_notification_sends_email_to_recipient(tmp_path: Path) -> None:
     assert "Thank you for joining our platform!" in message.body_text
 
 
-def test_broadcast_notification_sends_email_to_each_user(tmp_path: Path) -> None:
-    service, auth_store, backend = build_service(tmp_path / "email-broadcast.sqlite3")
+def test_broadcast_notification_sends_email_to_each_user(db_pool_session) -> None:
+    service, auth_store, backend = build_service(db_pool_session)
     first_user = auth_store.create_user(
         name="Asha Verma",
         email="asha.verma@sakhi.ai",

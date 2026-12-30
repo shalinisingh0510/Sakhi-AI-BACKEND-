@@ -1,4 +1,5 @@
 from __future__ import annotations
+from app.api.v1.endpoints.subscriptions import require_chat_access
 
 from fastapi import APIRouter, Depends, HTTPException, status
 
@@ -24,7 +25,7 @@ router = APIRouter(tags=["Chat"])
 )
 def send_chat_message(
     payload: ChatMessageRequest,
-    current_user: StoredUser = Depends(get_current_user),
+    current_user: StoredUser = Depends(require_chat_access),
     ai_service: AIService = Depends(get_ai_service),
 ) -> ChatMessageResponse:
     try:

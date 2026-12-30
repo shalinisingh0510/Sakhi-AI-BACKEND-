@@ -1,4 +1,5 @@
 from __future__ import annotations
+from app.api.v1.endpoints.subscriptions import require_chat_access
 import logging
 import os
 import tempfile
@@ -37,7 +38,7 @@ ALLOWED_EXTENSIONS = {".webm", ".mp4", ".mp3", ".ogg", ".wav", ".m4a"}
 async def transcribe_audio(
     file: UploadFile = File(...),
     language: str | None = Form(None),
-    current_user: StoredUser = Depends(get_current_user),
+    current_user: StoredUser = Depends(require_chat_access),
     stt_service: SpeechToTextService = Depends(get_stt_service),
 ):
     settings = get_settings()
@@ -64,18 +65,17 @@ async def transcribe_audio(
         file_size = 0
         max_bytes = settings.stt_max_audio_size_mb * 1024 * 1024
         
-        fd, temp_file_path = tempfile.mkstemp(suffix=".webm")
-        with open(temp_file_path, "wb") as out_file:
+        extension = os.path.splitext(file.filename or "")[1].lower()
+        fd, temp_file_path = tempfile.mkstemp(suffix=extension if extension in ALLOWED_EXTENSIONS else ".webm")
+        with os.fdopen(fd, "wb") as out_file:
             while chunk := await file.read(8192):
                 file_size += len(chunk)
                 if file_size > max_bytes:
-                    os.close(fd)
                     raise HTTPException(
                         status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
                         detail=f"Audio file exceeds {settings.stt_max_audio_size_mb} MB limit."
                     )
                 out_file.write(chunk)
-        os.close(fd)
         
         if file_size == 0:
             raise HTTPException(

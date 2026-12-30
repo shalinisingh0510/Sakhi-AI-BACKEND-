@@ -3,6 +3,7 @@
 from pathlib import Path
 
 from fastapi.testclient import TestClient
+from tests.accounts import create_admin
 
 from app.core.config import Settings
 from app.main import create_app
@@ -116,8 +117,8 @@ def test_admin_can_list_and_update_feedback_status(tmp_path: Path, test_db_url: 
     assert user_response.status_code == 201
     user_headers = {"Authorization": f"Bearer {user_response.json()['access_token']}"}
 
-    admin_response = client.post("/api/v1/auth/register", json=REGISTER_ADMIN)
-    assert admin_response.status_code == 201
+    admin_response = create_admin(client, REGISTER_ADMIN)
+    assert admin_response.status_code == 200
     admin_headers = {"Authorization": f"Bearer {admin_response.json()['access_token']}"}
 
     submit_response = client.post(
@@ -159,8 +160,8 @@ def test_admin_stats_include_feedback_overview(tmp_path: Path, test_db_url: str)
     assert user_two.status_code == 201
     user_two_headers = {"Authorization": f"Bearer {user_two.json()['access_token']}"}
 
-    admin_response = client.post("/api/v1/auth/register", json=REGISTER_ADMIN)
-    assert admin_response.status_code == 201
+    admin_response = create_admin(client, REGISTER_ADMIN)
+    assert admin_response.status_code == 200
     admin_headers = {"Authorization": f"Bearer {admin_response.json()['access_token']}"}
 
     first_feedback = client.post(

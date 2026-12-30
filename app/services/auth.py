@@ -12,7 +12,7 @@ from app.core.token_blacklist import TokenBlacklistProtocol, token_blacklist
 from app.schemas.auth import PublicUser, SUPPORTED_LANGUAGES
 
 DEFAULT_PREFERRED_LANGUAGE = "english"
-REGISTRABLE_ROLES = {"user", "admin"}
+REGISTRABLE_ROLES = {"user"}
 SUPPORTED_ROLES = {"user", "admin", "moderator"}
 SUPPORTED_LANGUAGE_SET = {language.lower() for language in SUPPORTED_LANGUAGES}
 
@@ -56,6 +56,7 @@ class StoredUser:
     preferred_language: str = DEFAULT_PREFERRED_LANGUAGE
     is_anonymous: bool = False
     recovery_key: str | None = None
+    session_version: int = 0
 
     def to_public_user(self) -> PublicUser:
         return PublicUser.model_validate(self)
@@ -399,58 +400,26 @@ class AuthService:
         )
         return self._create_session(converted_user)
 
-    def login_or_register_google(
-        self,
-        *,
-        credential: str | None = None,
-        code: str | None = None,
-        email: str | None = None,
-        name: str | None = None,
-        role: str = "user",
-    ) -> AuthSession:
-        extracted_email: str | None = email
-        extracted_name: str | None = name
+    def login_or_register_google(self, *, credential: str) -> AuthSession:
+        from google.auth.transport.requests import Request
+        from google.oauth2.id_token import verify_oauth2_token
 
-        if credential:
-            try:
-                import base64
-                import json as _json
-
-                parts = credential.strip().split(".")
-                if len(parts) >= 2:
-                    padding = "=" * (-len(parts[1]) % 4)
-                    payload_bytes = base64.urlsafe_b64decode(f"{parts[1]}{padding}")
-                    payload = _json.loads(payload_bytes.decode("utf-8"))
-
-                    if not extracted_email:
-                        extracted_email = payload.get("email")
-                    if not extracted_name:
-                        extracted_name = payload.get("name") or payload.get("given_name")
-            except Exception:
-                pass
-
-        if not extracted_email or not extracted_email.strip():
-            raise InvalidCredentialsError("Unable to extract verified email from Google authentication.")
-
-        normalized_email = extracted_email.strip().lower()
-        display_name = (extracted_name or normalized_email.split("@")[0]).strip()
-        if not display_name:
-            display_name = "Sakhi User"
-
-        user = self._store.get_by_email(normalized_email)
+        audience = self._settings.google_client_id.strip()
+        if not audience:
+            raise InvalidCredentialsError("Google sign-in is unavailable.")
+        try:
+            claims = verify_oauth2_token(credential, Request(), audience=audience)
+        except Exception as exc:
+            raise InvalidCredentialsError("Google sign-in failed.") from exc
+        email = str(claims.get("email") or "").strip().lower()
+        if not email or claims.get("email_verified") is not True or not claims.get("sub"):
+            raise InvalidCredentialsError("A verified Google email is required.")
+        user = self._store.get_by_email(email)
         if user is None:
-            normalized_role = role.strip().lower() if role else "user"
-            if normalized_role not in REGISTRABLE_ROLES:
-                normalized_role = "user"
-
             user = self._store.create_user(
-                name=display_name,
-                email=normalized_email,
-                password=f"google_{uuid4().hex}",
-                role=normalized_role,
-                preferred_language="english",
+                name=claims.get("name") or email.split("@")[0], email=email,
+                password=uuid4().hex, role="user", preferred_language="english",
             )
-
         return self._create_session(user)
 
     def refresh_session(self, *, refresh_token: str) -> AuthSession:
@@ -544,17 +513,6 @@ class AuthService:
         if token is None:
             raise InvalidTokenError("Token is required.")
 
-        if token == "demo-token-123":
-            return StoredUser(
-                id="demo-1",
-                name="Priya",
-                email="priya@example.com",
-                role="user",
-                password_hash="demo",
-                created_at=datetime.now(timezone.utc),
-                preferred_language="en"
-            )
-
         try:
             claims = decode_token(token, self.secret_key, expected_token_type=token_type)
         except ValueError as exc:
@@ -572,6 +530,8 @@ class AuthService:
         if user is None:
             raise InvalidTokenError("Token references an unknown user.")
 
+        if claims.get("version", 0) != user.session_version:
+            raise InvalidTokenError("Session expired.")
         token_role = str(claims.get("role", "")).strip().lower()
         if token_role and token_role != user.role.strip().lower():
             raise InvalidTokenError("Token role no longer matches the current user record.")
@@ -588,7 +548,7 @@ class AuthService:
                 role=user.role,
                 token_type="access",
                 expires_in_seconds=access_expires_in_seconds,
-            ),
+            ) | {"version": user.session_version},
             self.secret_key,
         )
         refresh_token = encode_token(
@@ -598,7 +558,7 @@ class AuthService:
                 role=user.role,
                 token_type="refresh",
                 expires_in_seconds=refresh_expires_in_seconds,
-            ),
+            ) | {"version": user.session_version},
             self.secret_key,
         )
 

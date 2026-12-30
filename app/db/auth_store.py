@@ -44,6 +44,11 @@ class PostgresAuthStore:
                 )
                 """
             )
+            conn.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS session_version INT NOT NULL DEFAULT 0")
+            conn.execute("""CREATE TABLE IF NOT EXISTS password_resets (
+                user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+                digest TEXT UNIQUE NOT NULL, expires_at TIMESTAMPTZ NOT NULL
+            )""")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_users_email ON users(email)")
             conn.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS is_anonymous INT NOT NULL DEFAULT 0")
             conn.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS recovery_key TEXT")
@@ -67,6 +72,7 @@ class PostgresAuthStore:
             created_at=created_at,
             is_anonymous=is_anonymous,
             recovery_key=recovery_key,
+            session_version=row.get("session_version", 0),
         )
 
     def create_user(
@@ -120,7 +126,7 @@ class PostgresAuthStore:
         with self._pool.connection(timeout=2.0) as conn:
             with conn.cursor(row_factory=dict_row) as cursor:
                 row = cursor.execute(
-                    "SELECT id, name, email, password_hash, role, preferred_language, created_at, is_anonymous, recovery_key FROM users WHERE email = %s AND is_deleted = 0",
+                    "SELECT id, name, email, password_hash, role, preferred_language, created_at, is_anonymous, recovery_key, session_version FROM users WHERE email = %s AND is_deleted = 0",
                     (email.strip().lower(),),
                 ).fetchone()
         return None if row is None else self._row_to_user(row)
@@ -129,7 +135,7 @@ class PostgresAuthStore:
         with self._pool.connection(timeout=2.0) as conn:
             with conn.cursor(row_factory=dict_row) as cursor:
                 row = cursor.execute(
-                    "SELECT id, name, email, password_hash, role, preferred_language, created_at, is_anonymous, recovery_key FROM users WHERE id = %s AND is_deleted = 0",
+                    "SELECT id, name, email, password_hash, role, preferred_language, created_at, is_anonymous, recovery_key, session_version FROM users WHERE id = %s AND is_deleted = 0",
                     (user_id,),
                 ).fetchone()
         return None if row is None else self._row_to_user(row)
@@ -138,7 +144,7 @@ class PostgresAuthStore:
         with self._pool.connection(timeout=2.0) as conn:
             with conn.cursor(row_factory=dict_row) as cursor:
                 row = cursor.execute(
-                    "SELECT id, name, email, password_hash, role, preferred_language, created_at, is_anonymous, recovery_key FROM users WHERE recovery_key = %s AND is_deleted = 0",
+                    "SELECT id, name, email, password_hash, role, preferred_language, created_at, is_anonymous, recovery_key, session_version FROM users WHERE recovery_key = %s AND is_deleted = 0",
                     (recovery_key.strip().upper(),),
                 ).fetchone()
         return None if row is None else self._row_to_user(row)
@@ -241,7 +247,8 @@ class PostgresAuthStore:
         if not verify_password(current_password, user.password_hash):
             raise InvalidCredentialsError("Current password is incorrect.")
         new_hash = hash_password(new_password)
-        with self._pool.connection(timeout=2.0) as conn:
+        with self._pool.connection(timeout=2.0) as conn, conn.transaction():
+            conn.execute("DELETE FROM password_resets WHERE user_id=%s", (user_id,))
             cursor = conn.execute(
                 "UPDATE users SET password_hash = %s WHERE id = %s",
                 (new_hash, user_id),
@@ -276,13 +283,28 @@ class PostgresAuthStore:
         return [self._row_to_user(row) for row in rows]
 
     def delete_user(self, *, user_id: str) -> None:
-        """Soft-delete: mark the user as deleted rather than removing the row."""
-        deleted_at = datetime.now(timezone.utc).isoformat()
-        tombstone_email = f"deleted-{user_id}@deleted.local"
-        with self._pool.connection(timeout=2.0) as conn:
-            cursor = conn.execute(
-                "UPDATE users SET is_deleted = 1, deleted_at = %s, deleted_email = email, email = %s WHERE id = %s AND is_deleted = 0",
-                (deleted_at, tombstone_email, user_id),
-            )
-        if cursor.rowcount == 0:
-            raise UserNotFoundError("User not found.")
+        """Erase dependent records and the identity atomically, including legacy non-FK tables."""
+        from psycopg import sql
+
+        with self._pool.connection(timeout=5) as conn, conn.transaction():
+            if not conn.execute("SELECT id FROM users WHERE id=%s FOR UPDATE", (user_id,)).fetchone():
+                raise UserNotFoundError("User not found.")
+            tables = {row[0] for row in conn.execute(
+                "SELECT tablename FROM pg_tables WHERE schemaname=current_schema()"
+            )}
+            if "external_sync_logs" in tables:
+                conn.execute("DELETE FROM external_sync_logs WHERE connection_id IN "
+                             "(SELECT id FROM health_provider_connections WHERE user_id=%s)", (user_id,))
+            for table in ("cycle_predictions", "period_logs", "menstrual_cycles", "activity_logs",
+                          "nutrition_logs", "energy_logs", "mood_logs", "symptom_logs"):
+                if table in tables:
+                    conn.execute(sql.SQL("DELETE FROM {} WHERE health_profile_id IN "
+                                         "(SELECT id FROM health_profiles WHERE user_id=%s)")
+                                 .format(sql.Identifier(table)), (user_id,))
+            for table in ("health_conditions", "wellness_plans", "wellness_goals",
+                          "health_provider_connections", "learning_bookmarks", "learning_progress",
+                          "user_badges", "user_gamification", "user_subscriptions",
+                          "ai_observability_logs", "health_profiles"):
+                if table in tables:
+                    conn.execute(sql.SQL("DELETE FROM {} WHERE user_id=%s").format(sql.Identifier(table)), (user_id,))
+            conn.execute("DELETE FROM users WHERE id=%s", (user_id,))

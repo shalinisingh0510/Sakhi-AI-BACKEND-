@@ -51,7 +51,7 @@ class RegisterRequest(BaseModel):
     name: str = Field(min_length=2, max_length=100)
     email: str = Field(min_length=5, max_length=254)
     password: str = Field(min_length=8, max_length=128)
-    role: Literal["user", "admin"] = "user"
+    role: Literal["user"] = "user"
     preferred_language: str | None = Field(default="english", max_length=32)
 
     @field_validator("name")
@@ -176,12 +176,8 @@ class AuthResponse(BaseModel):
 
 
 class GoogleAuthRequest(BaseModel):
-    credential: str | None = None
-    code: str | None = None
-    email: str | None = None
-    name: str | None = None
-    picture: str | None = None
-    role: Literal["user", "admin"] = "user"
+    model_config = ConfigDict(extra="forbid")
+    credential: str = Field(min_length=1, max_length=8192)
 
 
 class AnonymousAuthRequest(BaseModel):

@@ -80,15 +80,15 @@ def get_learning_context(
     lang_map = {"english": "en", "hindi": "hi", "marathi": "mr"}
     user_lang = lang_map.get((current_user.preferred_language or "").lower(), "en") if current_user else "en"
 
-    user_audience = "ADULT"
+    user_audience = "TEEN"
     if current_user:
         profile = db.scalar(select(HealthProfile).where(HealthProfile.user_id == current_user.id))
         if profile and profile.date_of_birth:
             today = date.today()
             dob = profile.date_of_birth
             age = today.year - dob.year - ((today.month, today.day) < (dob.month, dob.day))
-            if age < 18:
-                user_audience = "TEEN"
+            if age >= 18:
+                user_audience = "ADULT"
         
     return {"language": user_lang, "audience": user_audience}
 
@@ -442,9 +442,10 @@ def get_related_learning_content(
     limit: int = Query(4, ge=1, le=10),
     current_user: StoredUser = Depends(get_current_user),
     service: LearningService = Depends(get_learning_service),
+    ctx: dict = Depends(get_learning_context),
 ) -> Any:
     try:
-        items = service.get_related_content(content_id, limit=limit)
+        items = service.get_related_content(content_id, limit=limit, audience=ctx["audience"])
         return {
             "items": items,
             "total": len(items),

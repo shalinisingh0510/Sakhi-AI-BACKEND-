@@ -128,6 +128,7 @@ def test_follow_up_message_uses_history_without_duplication(tmp_path: Path, test
             conversation_title: str,
             preferred_language: str,
             history: list[dict[str, str]],
+            **kwargs,
         ) -> str:
             self.calls.append(
                 {
@@ -137,7 +138,8 @@ def test_follow_up_message_uses_history_without_duplication(tmp_path: Path, test
                     "history": [dict(message) for message in history],
                 }
             )
-            return f"captured reply {len(self.calls)}"
+            from app.schemas.ai import StructuredAIResponse
+            return StructuredAIResponse(answer=f"captured reply {len(self.calls)}", citations=[])
 
     provider = CaptureProvider()
     client.app.state.ai_service._provider = provider

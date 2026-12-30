@@ -39,8 +39,35 @@ from app.services.health_profile import (
 )
 
 from sqlalchemy.orm import Session
+from pydantic import BaseModel, Field
+from app.schemas.cycle import PeriodLogCreate
+from app.services.cycle_service import CycleService
+from app.db.session import get_engine
 
 router = APIRouter(tags=["health-profile"])
+
+
+class OnboardingRequest(BaseModel):
+    profile: HealthProfileCreate
+    period: PeriodLogCreate
+    conditions: list[HealthConditionCreate] = Field(default_factory=list, max_length=10)
+
+
+@router.post("/health-profile/onboarding", response_model=HealthProfileResponse, status_code=201)
+def onboard(body: OnboardingRequest, current_user: StoredUser = Depends(get_current_user)):
+    # Domain services commit independently. Savepoints keep the questionnaire atomic.
+    with get_engine().begin() as connection, Session(
+        bind=connection, join_transaction_mode="create_savepoint"
+    ) as db:
+        profiles = HealthProfileService(db)
+        try:
+            profile = profiles.create_profile(authenticated_user_id=current_user.id, data=body.profile)
+        except ProfileAlreadyExistsError as exc:
+            raise HTTPException(409, "Profile already exists. Sign in again to load it.") from exc
+        CycleService(db).log_period(current_user.id, body.period)
+        for condition in body.conditions:
+            profiles.add_condition(authenticated_user_id=current_user.id, data=condition)
+        return profile
 
 
 def _get_service(db: Session = Depends(get_db)) -> HealthProfileService:
