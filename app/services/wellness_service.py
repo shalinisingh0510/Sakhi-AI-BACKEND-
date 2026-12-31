@@ -157,7 +157,7 @@ class WellnessService:
             # Process Gamification (XP/Streaks)
             from app.services.gamification_service import GamificationService
             gamification = GamificationService(self._session)
-            gamification.record_checkin(user_id, data.log_date)
+            gamification.record_checkin(user_id, data.log_date, commit=False)
 
             # Process Symptoms (delete old for this date and insert new, or just insert new)
             # Simplest flow: clear today's symptoms and add the new ones in the checkin.

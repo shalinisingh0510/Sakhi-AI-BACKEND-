@@ -38,9 +38,16 @@ def test_chat_and_history_are_separate_and_consent_gated(monkeypatch):
     response = client.post(base + "/conversations", headers=headers, json={"initial_message": "Hello!"})
     assert response.status_code == 201, response.text
     assert provider.generate_reply.call_args.kwargs["health_context"] is None
+    period = client.get(base + "/cycles/periods", headers=headers).json()[0]
+    period_url = base + "/cycles/periods/" + period["id"]
+    saved = client.patch(period_url, headers=headers, json={"end_date": date.today().isoformat(), "flow": "SPOTTING"})
+    assert saved.json()["flow"] == "SPOTTING"
+    cleared = client.patch(period_url, headers=headers, json={"end_date": None})
+    assert cleared.json()["end_date"] is None
+    assert client.delete(period_url, headers=headers).status_code == 204
 
 
-def test_dashboard_and_checkin_share_selected_local_day():
+def test_dashboard_and_checkin_share_selected_local_day(db):
     from datetime import timedelta
 
     client = TestClient(app)
@@ -62,3 +69,36 @@ def test_dashboard_and_checkin_share_selected_local_day():
     assert dashboard["today"]["energy"] == "HIGH"
     checkin = client.get("/api/v1/wellness/check-in/today", params=params, headers=headers).json()
     assert checkin["energy"]["energy_level"] == "HIGH"
+
+    from sqlalchemy import select
+    from app.models.gamification import UserGamification
+    assert client.post("/api/v1/wellness/check-in", json={
+        "log_date": previous_day, "energy": {"log_date": previous_day, "energy_level": "HIGH"},
+    }, headers=headers).status_code == 200
+    progress = db.scalar(select(UserGamification).where(UserGamification.user_id == auth["user"]["id"]))
+    assert progress.xp == 10
+
+
+def test_seeded_food_can_be_logged_edited_and_deleted(db):
+    from app.services.nutrition_service import NutritionService
+
+    client = TestClient(app)
+    auth = client.post("/api/v1/auth/register", json={
+        "email": "nutrition@example.com", "name": "Nutrition User", "password": "test-pass-123"
+    }).json()
+    headers = {"Authorization": f"Bearer {auth['access_token']}"}
+    base = "/api/v1/nutrition"
+    service = NutritionService(db)
+    assert service.seed_food_database("test")["foods_added"] > 0
+    assert service.seed_food_database("test")["skipped"] is True
+    assert client.post("/api/v1/health-profile", headers=headers, json={"date_of_birth": "2000-01-01"}).status_code == 201
+    foods = client.get(base + "/foods", params={"q": "rice"}, headers=headers).json()["results"]
+    entry = client.post(base + "/logs", headers=headers, json={
+        "food_id": foods[0]["id"], "meal_type": "LUNCH", "log_date": date.today().isoformat(),
+    })
+    assert entry.status_code == 201, entry.text
+    url = base + "/logs/items/" + entry.json()["id"]
+    updated = client.patch(url, headers=headers, json={"quantity_servings": 2, "meal_type": "DINNER"})
+    assert updated.status_code == 200, updated.text
+    assert updated.json()["quantity_servings"] == 2
+    assert client.delete(url, headers=headers).status_code == 204

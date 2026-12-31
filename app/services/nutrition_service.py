@@ -490,6 +490,7 @@ class NutritionService:
                 food.search_aliases = seed.search_aliases
                 session.add(food)
                 foods_added += 1
+                session.flush()
 
                 for i, svo in enumerate(seed.serving_options):
                     serving = FoodServingOption(

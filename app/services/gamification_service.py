@@ -1,5 +1,5 @@
 from __future__ import annotations
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, time, timedelta, timezone
 from sqlalchemy.orm import Session
 from sqlalchemy import select
 
@@ -9,31 +9,29 @@ class GamificationService:
     def __init__(self, db: Session):
         self.db = db
 
-    def get_user_gamification(self, user_id: str) -> UserGamification:
+    def get_user_gamification(self, user_id: str, *, commit: bool = True) -> UserGamification:
         g = self.db.scalars(select(UserGamification).where(UserGamification.user_id == user_id)).first()
         if not g:
             g = UserGamification(user_id=user_id)
             self.db.add(g)
-            self.db.commit()
+            self.db.flush()
+            if commit:
+                self.db.commit()
             self.db.refresh(g)
         return g
 
-    def record_checkin(self, user_id: str, checkin_date: date) -> dict:
+    def record_checkin(self, user_id: str, checkin_date: date, *, commit: bool = True) -> dict:
         """
         Record a daily check-in, update streaks, and award XP.
         Returns gamification delta (e.g. XP earned, new level, new badges).
         """
-        g = self.get_user_gamification(user_id)
+        g = self.get_user_gamification(user_id, commit=commit)
         
-        # We assume check-ins are logged in UTC or server local time, but we just compare dates.
-        # Ensure we only give XP once per day
         last_date = g.last_checkin_date.date() if g.last_checkin_date else None
-        
         delta = {"xp_earned": 0, "leveled_up": False, "new_badges": []}
-        
-        if last_date == checkin_date:
-            return delta # Already checked in today
-            
+        if last_date is not None and last_date >= checkin_date:
+            return delta
+
         # Update streak
         if last_date == checkin_date - timedelta(days=1):
             g.current_streak += 1
@@ -43,7 +41,7 @@ class GamificationService:
         if g.current_streak > g.longest_streak:
             g.longest_streak = g.current_streak
             
-        g.last_checkin_date = datetime.now(timezone.utc)
+        g.last_checkin_date = datetime.combine(checkin_date, time.min, tzinfo=timezone.utc)
         
         # Award XP
         xp_to_add = 10
@@ -62,7 +60,8 @@ class GamificationService:
             if badge_earned:
                 delta["new_badges"].append("STREAK_7")
                 
-        self.db.commit()
+        if commit:
+            self.db.commit()
         return delta
         
     def _award_badge(self, user_id: str, badge_key: str) -> bool:

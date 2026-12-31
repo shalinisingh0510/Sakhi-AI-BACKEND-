@@ -280,8 +280,8 @@ class CycleService:
             if not log:
                 raise HTTPException(404, "Period log not found")
 
-            if data.end_date is not None:
-                if data.end_date < log.start_date:
+            if "end_date" in data.model_fields_set:
+                if data.end_date is not None and data.end_date < log.start_date:
                     raise HTTPException(422, "end_date cannot be before start_date")
                 log.end_date = data.end_date
 
