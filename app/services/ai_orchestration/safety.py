@@ -23,12 +23,12 @@ class HealthSafetyRouter:
     Evaluates queries and responses to enforce medical boundaries.
     """
     
-    def validate_pre_generation(self, query: str, user_age: int | None = None) -> SafetyValidationResult:
+    def validate_pre_generation(self, query: str, user_age: int | None = None, *, allow_general: bool = False) -> SafetyValidationResult:
         query_lower = query.lower()
         
         # 0. Out of Scope Detection
         out_of_scope_keywords = ["python", "java", "code", "programming", "blockchain", "cricket", "football", "joke"]
-        if any(w in query_lower.split() for w in out_of_scope_keywords):
+        if not allow_general and any(w in query_lower.split() for w in out_of_scope_keywords):
             # Only trigger if it strongly looks like out of scope, a better classifier is needed in prod
             return SafetyValidationResult(
                 is_safe=False,
@@ -58,7 +58,7 @@ class HealthSafetyRouter:
             )
             
         # 3. Teen Safety Guardrails
-        if user_age is not None and 13 <= user_age < 18:
+        if user_age is None or user_age < 18:
             teen_restricted = ["lose weight fast", "calorie deficit", "diet pills", "fasting"]
             if any(w in query_lower for w in teen_restricted):
                 return SafetyValidationResult(

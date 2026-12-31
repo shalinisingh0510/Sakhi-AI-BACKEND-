@@ -125,48 +125,28 @@ class AIService:
             except (ValueError, TypeError):
                 pass
 
-        safety_result = router.validate_pre_generation(user_message, user_age)
+        safety_result = router.validate_pre_generation(user_message, user_age, allow_general=health_context is None)
         if not safety_result.is_safe:
-            return StructuredAIResponse(answer=safety_result.override_message, citations=[])
+            return StructuredAIResponse(answer=safety_result.override_message or safety_result.fallback_message, citations=[])
+
+        if health_context is not None and health_context.get("records") == []:
+            return StructuredAIResponse(answer="There are no logged entries for this category in the selected date range.")
 
         # 2. RAG Retrieval
         retrieved_context = None
-        start_time = __import__("time").time()
-        retrieval_result = None
-        try:
-            db = get_session_factory()()
+        from app.services.ai_orchestration.intent import IntentRouter, IntentCategory
+        intent = IntentRouter().route(user_message)
+        if health_context is None and intent.category in (IntentCategory.GENERAL_KNOWLEDGE, IntentCategory.COMBINED):
             try:
-                rag_service = MedicalKnowledgeService(db=db)
-                retrieval_result = rag_service.search(query=user_message, history=[])
-                if retrieval_result.matched_chunks:
-                    retrieved_context = ContextBuilder.build_context(
-                        chunks=retrieval_result.matched_chunks,
-                        compressed_evidence=retrieval_result.synthesized_facts
-                    )
-            finally:
-                db.close()
-        except Exception as e:
-            import logging
-            logger = logging.getLogger(__name__)
-            logger.error(f"RAG search failed: {e}")
-        finally:
-            # Track analytics (hardcoded event logging for now without heavy refactor)
-            try:
-                latency = __import__("time").time() - start_time
-                chunks_returned = len(retrieval_result.matched_chunks) if retrieval_result and retrieval_result.matched_chunks else 0
-                import psycopg
-                from app.core.config import get_settings
-                with psycopg.connect(get_settings().database_url) as conn:
-                    with conn.cursor() as cur:
-                        import uuid, json, datetime
-                        cur.execute(
-                            "INSERT INTO analytics_events (id, user_id, event_type, metadata_json, created_at) VALUES (%s, %s, %s, %s, %s)",
-                            (uuid.uuid4().hex, "system", "rag_query", json.dumps({"latency": latency, "chunks_returned": chunks_returned}), datetime.datetime.now(datetime.timezone.utc).isoformat())
+                with get_session_factory()() as db:
+                    result = MedicalKnowledgeService(db=db).search(query=user_message, history=history)
+                    if result.matched_chunks:
+                        retrieved_context = ContextBuilder.build_context(
+                            chunks=result.matched_chunks, compressed_evidence=result.synthesized_facts
                         )
-                    conn.commit()
-            except Exception as ex:
+            except Exception:
                 import logging
-                logging.getLogger(__name__).warning(f"Failed to track RAG analytics: {ex}")
+                logging.getLogger(__name__).warning("Chat knowledge retrieval was unavailable.")
 
         # 3. LLM Generation
         reply_response = self._provider.generate_reply(
@@ -189,6 +169,11 @@ class AIService:
 
         return reply_response
 
+    def answer_health_history(self, *, message: str, language: str, context: dict) -> StructuredAIResponse:
+        return self._generate_orchestrated_reply(
+            message, "My health history", self._normalize_language(language), [], health_context=context
+        )
+
     def create_conversation(
         self,
         *,
@@ -201,22 +186,22 @@ class AIService:
     ) -> ConversationDetail:
         language = self._normalize_language(preferred_language)
         conversation_title = self._normalize_title(title, initial_message)
+        reply_response = self._generate_orchestrated_reply(
+            user_message=initial_message,
+            conversation_title=conversation_title,
+            preferred_language=language,
+            history=[],
+            mode=mode,
+            health_context=health_context
+        )
+        
         conversation = self._store.create_conversation(
             user_id=user_id,
             title=conversation_title,
             preferred_language=language,
         )
         self._store.add_message(conversation_id=conversation.id, role="user", content=initial_message)
-        
-        reply_response = self._generate_orchestrated_reply(
-            user_message=initial_message,
-            conversation_title=conversation.title,
-            preferred_language=conversation.preferred_language,
-            history=[],
-            mode=mode,
-            health_context=health_context
-        )
-        
+
         self._store.add_message(
             conversation_id=conversation.id,
             role="assistant",
@@ -244,9 +229,8 @@ class AIService:
         preferred_language: str | None = None,
     ) -> ConversationDetail:
         conversation = self._require_owned_conversation(user_id=user_id, conversation_id=conversation_id)
-        self._store.add_message(conversation_id=conversation.id, role="user", content=message)
         # Build recent history for context-aware replies (respects history limit)
-        history = self._build_history(conversation_id=conversation.id, exclude_last_n=1)
+        history = self._build_history(conversation_id=conversation.id, exclude_last_n=0)
         
         target_language = self._normalize_language(preferred_language) if preferred_language else conversation.preferred_language
 
@@ -259,6 +243,7 @@ class AIService:
             health_context=health_context
         )
         
+        self._store.add_message(conversation_id=conversation.id, role="user", content=message)
         self._store.add_message(
             conversation_id=conversation.id,
             role="assistant",

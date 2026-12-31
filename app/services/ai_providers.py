@@ -19,6 +19,7 @@ import logging
 from typing import Protocol
 
 from app.core.config import Settings
+from app.schemas.ai import StructuredAIResponse
 
 logger = logging.getLogger(__name__)
 
@@ -33,7 +34,7 @@ Your role:
 - When a topic requires professional medical care, say so clearly and compassionately.
 - Respond in the user's preferred language when asked.
 - Keep responses concise, warm, and empowering.
-- End every response with a brief reminder that it is educational and not a medical diagnosis.
+- For medical guidance, include a brief reminder that it is educational.
 
 RAG Instructions (CRITICAL):
 - Use the retrieved evidence provided as the primary factual grounding for your answer.
@@ -43,10 +44,12 @@ RAG Instructions (CRITICAL):
 - Do NOT fabricate URLs or sources. Only reference [SOURCE_X] if it is provided in the context.
 
 Restrictions:
-- Do not discuss unrelated topics (politics, entertainment, etc.).
+- General chat can answer ordinary safe questions, including those outside health.
 - Do not provide harmful, misleading, or explicit content.
 - If a message seems to describe a medical emergency, direct the user to seek immediate help.
-- If personal health context is provided, you may use it to personalize the response.
+- In general chat, you cannot access stored health history. Direct questions about stored records to the Health Hub assistant.
+- When health records are supplied, answer only from those records. State when records are missing or incomplete. Distinguish reported entries from interpretations. Missing entries do not imply an event did not occur.
+- A brief everyday conversation is welcome within Sakhi's focus on wellbeing.
 - NEVER claim that an observed pattern is the CAUSE of a symptom.
 """
 
@@ -96,6 +99,8 @@ class RuleBasedProvider:
         health_context: dict | None = None,
         retrieved_context: str | None = None,
     ) -> str:
+        if health_context is not None and "records" in health_context:
+            return StructuredAIResponse(answer="AI interpretation is temporarily unavailable. Your health logs are still available in the Health Hub.")
         message = user_message.lower()
         history_note = f"We are continuing the conversation titled '{conversation_title}'."
 
@@ -129,7 +134,6 @@ class RuleBasedProvider:
                     "नमस्ते प्यारी सखी! मैं सखी एआई हूँ, आपकी व्यक्तिगत स्वास्थ्य साथी। "
                     "मासिक धर्म चक्र, पोषण, स्वास्थ्य ट्रैकिंग और कल्याण से जुड़े किसी भी सवाल के लिए मैं हमेशा उपलब्ध हूँ।"
                 )
-            from app.schemas.ai import StructuredAIResponse
             return StructuredAIResponse(
                 answer=f"{history_note} {body} यह जानकारी केवल शैक्षिक उद्देश्य के लिए है और चिकित्सीय सलाह नहीं है।",
                 citations=[]
@@ -171,7 +175,6 @@ class RuleBasedProvider:
             if preferred_language == _DEFAULT_CONVERSATION_LANGUAGE
             else f" ({preferred_language})"
         )
-        from app.schemas.ai import StructuredAIResponse
         return StructuredAIResponse(
             answer=f"{history_note}{language_hint} {body} This response is educational and not a diagnosis.",
             citations=[]
@@ -208,7 +211,6 @@ class OpenAIProvider:
         health_context: dict | None = None,
         retrieved_context: str | None = None,
     ) -> 'StructuredAIResponse':
-        from app.schemas.ai import StructuredAIResponse
         if self._client is None:
             fallback_response = self._fallback.generate_reply(
                 user_message=user_message,
@@ -216,8 +218,8 @@ class OpenAIProvider:
                 preferred_language=preferred_language,
                 history=history,
                 mode=mode,
+                health_context=health_context,
             )
-            fallback_response.answer = "[Error: openai package is not installed. Please install it.] " + fallback_response.answer
             return fallback_response
 
         messages = [{"role": "system", "content": _SYSTEM_PROMPT}]
@@ -284,8 +286,8 @@ class OpenAIProvider:
                 preferred_language=preferred_language,
                 history=history,
                 mode=mode,
+                health_context=health_context,
             )
-            fallback_response.answer = f"[API Error: {type(exc).__name__} - {exc}] " + fallback_response.answer
             return fallback_response
 
 
@@ -331,7 +333,6 @@ class GeminiProvider:
         health_context: dict | None = None,
         retrieved_context: str | None = None,
     ) -> 'StructuredAIResponse':
-        from app.schemas.ai import StructuredAIResponse
         if self._client is None:
             return self._fallback.generate_reply(
                 user_message=user_message,
@@ -339,6 +340,7 @@ class GeminiProvider:
                 preferred_language=preferred_language,
                 history=history,
                 mode=mode,
+                health_context=health_context,
             )
 
         system_prompt = _SYSTEM_PROMPT
@@ -396,6 +398,7 @@ class GeminiProvider:
             preferred_language=preferred_language,
             history=history,
             mode=mode,
+            health_context=health_context,
         )
 
 
