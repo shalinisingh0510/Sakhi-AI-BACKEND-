@@ -22,7 +22,7 @@ class EnergySummaryResponse(BaseModel):
     target_date: date
     
     # Intake (from NutritionEngine)
-    calories_consumed: float
+    calories_consumed: float | None
     
     # Expenditure (from EnergyExpenditureService + ActivityService)
     estimated_bmr: float | None = Field(
@@ -32,7 +32,7 @@ class EnergySummaryResponse(BaseModel):
         default=0.0, description="Calories burned from logged activities"
     )
     total_estimated_expenditure: float | None = Field(
-        default=None, description="BMR + Activity, None if insufficient data or restricted"
+        default=None, description="Estimated daily baseline plus logged activity, None if insufficient data or restricted"
     )
     
     # Balance

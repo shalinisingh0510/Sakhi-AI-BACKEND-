@@ -30,28 +30,31 @@ class DailyEnergyService:
             raise ValueError("Health profile not found")
 
         # 1. Intake
-        nutrition_summary = self.nutrition_service.get_daily_summary(user_id, target_date)
-        calories_consumed = nutrition_summary.totals.calories
+        calories_consumed = None
+        if profile.nutrition_tracking_enabled:
+            nutrition_summary = self.nutrition_service.get_today_summary(user_id, target_date)
+            if not nutrition_summary.is_empty:
+                calories_consumed = nutrition_summary.total.calories
 
         # 2. Activity
         activity_summary = self.activity_service.get_activities_for_date(user_id, target_date)
         activity_calories = activity_summary.total_estimated_calories_burned
 
         # 3. BMR / Baseline TDEE
-        baseline_tdee, calc_status = EnergyExpenditureService.calculate_tdee_baseline(profile, target_date)
+        bmr, calc_status = EnergyExpenditureService.calculate_bmr(profile, target_date)
 
         # 4. Aggregation & Balance
-        if calc_status == CalculationStatus.SUCCESS and baseline_tdee is not None:
-            total_expenditure = baseline_tdee + activity_calories
-            energy_balance = calories_consumed - total_expenditure
+        if calc_status == CalculationStatus.SUCCESS and bmr is not None:
+            total_expenditure = bmr * 1.2 + activity_calories
+            energy_balance = round(calories_consumed - total_expenditure, 2) if calories_consumed is not None else None
             
             return EnergySummaryResponse(
                 target_date=target_date,
                 calories_consumed=calories_consumed,
-                estimated_bmr=baseline_tdee,
+                estimated_bmr=bmr,
                 activity_calories_burned=activity_calories,
                 total_estimated_expenditure=round(total_expenditure, 2),
-                energy_balance=round(energy_balance, 2),
+                energy_balance=energy_balance,
                 calculation_status=CalculationStatus.SUCCESS,
                 activity_summary=activity_summary,
             )

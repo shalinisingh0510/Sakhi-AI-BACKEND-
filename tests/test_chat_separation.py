@@ -102,3 +102,33 @@ def test_seeded_food_can_be_logged_edited_and_deleted(db):
     assert updated.status_code == 200, updated.text
     assert updated.json()["quantity_servings"] == 2
     assert client.delete(url, headers=headers).status_code == 204
+
+
+def test_energy_summary_reads_activity_with_nutrition_enabled_and_disabled():
+    client = TestClient(app)
+    auth = client.post("/api/v1/auth/register", json={
+        "email": "activity@example.com", "name": "Activity User", "password": "test-pass-123"
+    }).json()
+    headers = {"Authorization": f"Bearer {auth['access_token']}"}
+    day = date.today().isoformat()
+    profile = client.post("/api/v1/health-profile", headers=headers, json={
+        "date_of_birth": "2000-01-01", "height_cm": 165, "weight_kg": 65, "biological_sex": "FEMALE",
+    })
+    assert profile.status_code == 201, profile.text
+    activity = client.post("/api/v1/activity", headers=headers, json={
+        "activity_type": "walking", "duration_minutes": 12, "activity_date": day,
+    })
+    assert activity.status_code == 201, activity.text
+    url = "/api/v1/energy/today?target_date=" + day
+    response = client.get(url, headers=headers)
+    assert response.status_code == 200, response.text
+    data = response.json()
+    assert data["activity_summary"]["total_duration_minutes"] == 12
+    assert data["total_estimated_expenditure"] > data["estimated_bmr"]
+    assert client.patch("/api/v1/health-profile/permissions", headers=headers, json={
+        "nutrition_tracking_enabled": False,
+    }).status_code == 200
+    response = client.get(url, headers=headers)
+    assert response.status_code == 200, response.text
+    assert response.json()["activity_summary"]["total_duration_minutes"] == 12
+    assert response.json()["energy_balance"] is None
