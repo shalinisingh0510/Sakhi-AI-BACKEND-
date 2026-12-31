@@ -5,6 +5,7 @@ from datetime import date
 
 class DashboardProfileSnapshot(BaseModel):
     is_complete: bool
+    ai_health_personalization_enabled: bool = False
     mode: str  # "teen" or "adult"
     
 class TodaySnapshot(BaseModel):

@@ -118,7 +118,7 @@ class CycleService:
     # Read Methods
     # ------------------------------------------------------------------------
 
-    def get_current_cycle(self, user_id: str) -> CurrentCycleResponse:
+    def get_current_cycle(self, user_id: str, *, today: date | None = None) -> CurrentCycleResponse:
         profile = self._assert_cycle_access(user_id)
         
         age_policy = AgePolicy.from_dob(profile.date_of_birth)
@@ -148,6 +148,7 @@ class CycleService:
         summary = cycle_engine.build_current_cycle_summary(
             period_logs=engine_logs,
             completed_cycles=engine_cycles,
+            today=today,
             include_advanced_features=feature_policy.can_use_advanced_reproductive_features(),
         )
 

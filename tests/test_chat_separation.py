@@ -38,3 +38,27 @@ def test_chat_and_history_are_separate_and_consent_gated(monkeypatch):
     response = client.post(base + "/conversations", headers=headers, json={"initial_message": "Hello!"})
     assert response.status_code == 201, response.text
     assert provider.generate_reply.call_args.kwargs["health_context"] is None
+
+
+def test_dashboard_and_checkin_share_selected_local_day():
+    from datetime import timedelta
+
+    client = TestClient(app)
+    auth = client.post("/api/v1/auth/register", json={
+        "email": "wellness@example.com", "name": "Wellness User", "password": "test-pass-123"
+    }).json()
+    headers = {"Authorization": f"Bearer {auth['access_token']}"}
+    previous_day = (date.today() - timedelta(days=1)).isoformat()
+    assert client.post("/api/v1/health-profile", json={
+        "date_of_birth": "2000-01-01", "ai_health_personalization_enabled": True,
+    }, headers=headers).status_code == 201
+    saved = client.post("/api/v1/wellness/check-in", json={
+        "log_date": previous_day, "energy": {"log_date": previous_day, "energy_level": "HIGH"},
+    }, headers=headers)
+    assert saved.status_code == 200, saved.text
+    params = {"local_date": previous_day}
+    dashboard = client.get("/api/v1/wellness/dashboard", params=params, headers=headers).json()
+    assert dashboard["profile"]["ai_health_personalization_enabled"] is True
+    assert dashboard["today"]["energy"] == "HIGH"
+    checkin = client.get("/api/v1/wellness/check-in/today", params=params, headers=headers).json()
+    assert checkin["energy"]["energy_level"] == "HIGH"

@@ -49,11 +49,12 @@ def get_dashboard(
 
 @router.get("/check-in/today", response_model=DailyCheckInResponse)
 def get_today_checkin(
+    local_date: date = Query(default_factory=date.today),
     current_user: StoredUser = Depends(get_current_user),
     wellness_service: WellnessService = Depends(get_wellness_service),
 ) -> Any:
     """Get the daily check-in data for today."""
-    return wellness_service.get_daily_checkin(current_user.id, date.today())
+    return wellness_service.get_daily_checkin(current_user.id, local_date)
 
 
 @router.post("/check-in", response_model=DailyCheckInResponse)
