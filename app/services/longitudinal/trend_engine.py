@@ -37,9 +37,18 @@ class WellnessTrendEngine:
 
     @staticmethod
     def analyze_energy_trend(current_logs: Sequence[EnergyLog], previous_logs: Sequence[EnergyLog]) -> WellnessTrend:
-        curr_avg = sum(log.energy_level for log in current_logs) / len(current_logs) if current_logs else None
-        prev_avg = sum(log.energy_level for log in previous_logs) / len(previous_logs) if previous_logs else None
-        
+        # Check-ins store category names. Older records can contain numeric scores.
+        scale = {"VERY_LOW": 1, "LOW": 2, "MEDIUM": 3, "HIGH": 4, "VERY_HIGH": 5}
+        scale.update({str(i): i for i in range(1, 6)})
+
+        def scores(logs: Sequence[EnergyLog]) -> list[int]:
+            return [scale[key] for log in logs if (key := str(log.energy_level)) in scale]
+
+        current = scores(current_logs)
+        previous = scores(previous_logs)
+        curr_avg = sum(current) / len(current) if current else None
+        prev_avg = sum(previous) / len(previous) if previous else None
+
         return WellnessTrend(
             domain="energy",
             metric="average_energy",
@@ -47,7 +56,7 @@ class WellnessTrendEngine:
             current_value=round(curr_avg, 2) if curr_avg else None,
             previous_value=round(prev_avg, 2) if prev_avg else None,
             unit="/ 5",
-            confidence=WellnessTrendEngine._get_confidence(len(current_logs))
+            confidence=WellnessTrendEngine._get_confidence(len(current))
         )
 
     @staticmethod
