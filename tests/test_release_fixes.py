@@ -187,3 +187,20 @@ def test_report_requires_explicit_matching_preview(client, monkeypatch):
     assert client.post(url, headers=auth, json=body).status_code == 200
     assert len(calls) == 1 and "Private" not in calls[0]["user_prompt"]
     assert "sleepHours" in calls[0]["user_prompt"] and "hi" in calls[0]["system_prompt"]
+
+
+def test_hub_preferences_are_private_and_validated(client):
+    owner = headers(register(client))
+    other = headers(client.post(BASE + "/auth/register", json={**ACCOUNT, "email": "hub@example.com"}).json())
+    for auth in (owner, other):
+        result = client.post(BASE + "/health-profile/onboarding", headers=auth,
+                             json={"profile": {"date_of_birth": "2000-01-01"}, "setup": {"goal": "Cycle"}})
+        assert result.status_code == 201
+    url = BASE + "/journal"
+    prefs = {"pinned": ["sleep", "weight"], "hidden": ["steps"], "stories": False}
+    assert client.put(url + "/hub", headers=owner, json=prefs).json() == prefs
+    for invalid in [["steps"], ["sleep", "sleep"], ["intimacy"], ["check", "weight", "pulse", "cycle"]]:
+        assert client.put(url + "/hub", headers=owner, json=dict(prefs, pinned=invalid)).status_code == 422
+    assert client.get(url, headers=owner).json()["hub"] == prefs
+    assert client.get(url, headers=other).json()["hub"] == {"pinned": [], "hidden": [], "stories": True}
+    assert client.get(url, headers=owner).json()["entries"] == []

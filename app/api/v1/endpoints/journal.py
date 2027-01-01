@@ -34,6 +34,18 @@ class Entry(BaseModel):
     note: str = Field("", max_length=500)
 
 
+Tracker = Literal["sleep", "discharge", "contraception", "pregnancy", "steps",
+                  "weight", "wellbeing", "pulse", "check", "cycle", "meals",
+                  "movement", "history", "symptoms", "fertility", "learn", "journal"]
+
+
+class HubPreferences(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    pinned: list[Tracker] = Field(default_factory=list, max_length=3)
+    hidden: list[Tracker] = Field(default_factory=list, max_length=17)
+    stories: bool = True
+
+
 class Batch(BaseModel):
     entries: list[Entry] = Field(min_length=1, max_length=366)
 
@@ -109,12 +121,23 @@ def read(response: Response, row=Depends(profile), db: Session = Depends(get_db)
                 if k not in {"intimacyToday", "intimacyGoals", "includeIntimacy", "conceptionTopics", "Would you like to record recent sexual activity?"}}}
     return {
         "entries": [{"kind": x.kind, "day": x.day, **x.value} for x in items if x.day],
+        "hub": data.get("hub", HubPreferences().model_dump()),
         "setup": data.get("setup"), "due": data.get("due", {}).get("date"),
         "timeline": timeline(db, row.id), "sharedWeek": shared["week"] if shared else None,
         "sharing": any(g.owner == row.id and g.partner for g in grants),
         "adult": is_adult,
         "energy": {str(e.log_date): e.energy_level for e in energy},
     }
+
+
+@router.put("/hub")
+def save_hub(body: HubPreferences, row=Depends(profile), db: Session = Depends(get_db)):
+    choices = body.pinned + body.hidden
+    if len(choices) != len(set(choices)):
+        raise HTTPException(422, "Choose each shortcut only once.")
+    put(db, row.id, "hub", "", body.model_dump())
+    db.commit()
+    return body
 
 
 @router.put("/entries")
