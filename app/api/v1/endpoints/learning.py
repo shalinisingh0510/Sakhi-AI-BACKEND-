@@ -25,7 +25,11 @@ Admin routes (role=admin required):
 
 from __future__ import annotations
 
-from typing import Any, Optional
+from typing import Any, Optional, Literal
+from fastapi import Response
+from pydantic import BaseModel, ConfigDict
+from sqlalchemy.dialects.postgresql import insert
+from app.models.learning import LessonState
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from sqlalchemy.orm import Session
@@ -62,6 +66,29 @@ from datetime import date
 from sqlalchemy import select
 
 router = APIRouter(tags=["learning"])
+
+
+class LessonChange(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    lesson: Literal["cycle", "anaemia", "pcos", "pain", "discharge", "visit", "kit", "fertility"]
+    action: Literal["complete", "save", "unsave"]
+
+
+@router.get("/learning/practice/state")
+def practice_state(response: Response, user=Depends(get_current_user), db: Session = Depends(get_db)):
+    response.headers["Cache-Control"] = "private, no-store"
+    rows = db.scalars(select(LessonState).where(LessonState.user_id == user.id))
+    return {r.lesson: {"completed": r.completed, "saved": r.saved} for r in rows}
+
+
+@router.put("/learning/practice/state")
+def change_practice(body: LessonChange, user=Depends(get_current_user), db: Session = Depends(get_db)):
+    change = {"completed": True} if body.action == "complete" else {"saved": body.action == "save"}
+    stmt = insert(LessonState).values(user_id=user.id, lesson=body.lesson, **change)
+    stmt = stmt.on_conflict_do_update(index_elements=["user_id", "lesson"], set_=change)
+    completed, saved = db.execute(stmt.returning(LessonState.completed, LessonState.saved)).one()
+    db.commit()
+    return {"completed": completed, "saved": saved}
 
 
 def get_learning_service(request: Request, db: Session = Depends(get_db)) -> LearningService:

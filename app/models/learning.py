@@ -466,3 +466,12 @@ class ResearchSource(Base):
         Index("ix_research_sources_canonical_url", "canonical_url"),
         Index("ix_research_sources_content_hash", "content_hash"),
     )
+
+
+class LessonState(Base):
+    """Only completion and bookmark state, shared by both translations."""
+    __tablename__ = "learning_lesson_state"
+    user_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    lesson: Mapped[str] = mapped_column(String(40), primary_key=True)
+    completed: Mapped[bool] = mapped_column(Boolean, default=False)
+    saved: Mapped[bool] = mapped_column(Boolean, default=False)

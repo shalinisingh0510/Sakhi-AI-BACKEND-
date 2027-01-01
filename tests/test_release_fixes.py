@@ -204,3 +204,18 @@ def test_hub_preferences_are_private_and_validated(client):
     assert client.get(url, headers=owner).json()["hub"] == prefs
     assert client.get(url, headers=other).json()["hub"] == {"pinned": [], "hidden": [], "stories": True}
     assert client.get(url, headers=owner).json()["entries"] == []
+
+
+def test_bilingual_practice_is_private_and_idempotent(client):
+    url = BASE + "/learning/practice/state"
+    owner = headers(register(client))
+    other = headers(client.post(BASE + "/auth/register", json={**ACCOUNT, "email": "other@example.com"}).json())
+    assert client.get(url).status_code in (401, 403)
+    for action in ["save", "complete", "complete", "unsave"]:
+        result = client.put(url, headers=owner, json={"lesson": "cycle", "action": action})
+        assert result.status_code == 200
+        assert result.json()["saved"] == (action != "unsave")
+    assert client.get(url, headers=owner).json() == {"cycle": {"completed": True, "saved": False}}
+    assert client.get(url, headers=other).json() == {}
+    assert client.put(url, headers=owner, json={"lesson": "cycle", "action": "save", "answer": 1}).status_code == 422
+    assert client.put(url, headers=owner, json={"lesson": "unknown", "action": "complete"}).status_code == 422
