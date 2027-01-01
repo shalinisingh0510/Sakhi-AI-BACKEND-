@@ -163,3 +163,27 @@ def test_journal_onboarding_and_partner_isolation(client):
     assert client.delete(journal + "/due/profile", headers=owner).status_code == 200
     assert client.get(journal, headers=partner).json()["sharedWeek"] is None
     assert client.delete(BASE + "/auth/me", headers=owner).status_code == 204
+
+
+def test_report_requires_explicit_matching_preview(client, monkeypatch):
+    from types import SimpleNamespace
+    from app.services.llm_manager.manager import LLMProviderManager
+    auth = headers(register(client))
+    answers = {"focus": "Private goal", "careTeam": "Private care", "sleepHours": "7–9 hours"}
+    result = client.post(BASE + "/health-profile/onboarding", headers=auth, json={
+        "profile": {"date_of_birth": "2000-05-05"}, "setup": {"goal": "Private", "answers": answers}})
+    assert result.status_code == 201
+    calls = []
+    def generate(self, **kwargs):
+        calls.append(kwargs)
+        return SimpleNamespace(content="OK")
+    monkeypatch.setattr(LLMProviderManager, "generate_text", generate)
+    url = BASE + "/journal/setup-report"
+    body = {"consent": True, "language": "hi", "answers": {"sleepHours": answers["sleepHours"]}}
+    for invalid in [{}, dict(body, consent=False), dict(body, answers=answers),
+                    dict(body, answers={"sleepHours": "changed"})]:
+        assert client.post(url, headers=auth, json=invalid).status_code == 422
+    assert not calls
+    assert client.post(url, headers=auth, json=body).status_code == 200
+    assert len(calls) == 1 and "Private" not in calls[0]["user_prompt"]
+    assert "sleepHours" in calls[0]["user_prompt"] and "hi" in calls[0]["system_prompt"]

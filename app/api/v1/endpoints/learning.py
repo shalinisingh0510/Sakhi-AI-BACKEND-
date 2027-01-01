@@ -255,6 +255,7 @@ def get_progress_summary(
     summary="Get personalized content recommendations",
 )
 def get_recommendations(
+    language: Optional[str] = Query(None, max_length=10),
     limit: int = Query(10, ge=1, le=50),
     include_completed: bool = Query(False),
     current_user: StoredUser = Depends(get_current_user),
@@ -263,7 +264,7 @@ def get_recommendations(
 ) -> Any:
     items = service.get_recommendations(
         user_id=current_user.id,
-        preferred_language=ctx["language"],
+        preferred_language=language or ctx["language"],
         audience=ctx["audience"],
         limit=limit,
         include_completed=include_completed,
