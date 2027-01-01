@@ -1,5 +1,6 @@
 from __future__ import annotations
 from fastapi import APIRouter
+from app.api.v1.endpoints.health_insights import router as health_insights_router
 from app.api.v1.endpoints.health_history_chat import router as health_history_router
 
 from app.api.v1.endpoints.admin import router as admin_router
@@ -70,4 +71,5 @@ api_router.include_router(admin_rag_router, prefix="/api/v1")
 api_router.include_router(learning_router, prefix="/api/v1")
 api_router.include_router(monetization_router, prefix="/api/v1/monetization")
 
+api_router.include_router(health_insights_router, prefix="/api/v1")
 api_router.include_router(health_history_router, prefix="/api/v1")

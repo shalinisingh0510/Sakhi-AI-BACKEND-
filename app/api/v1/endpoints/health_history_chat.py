@@ -65,7 +65,7 @@ def ask_health_history(
     today = date.today()
     birth = profile.date_of_birth
     age = today.year - birth.year - ((today.month, today.day) < (birth.month, birth.day))
-    if age < 14:
+    if age < 18:
         raise HTTPException(403, "Health history is unavailable for this profile.")
     start = today - timedelta(days=payload.days - 1)
     model, day, statement = history_query(payload.topic)

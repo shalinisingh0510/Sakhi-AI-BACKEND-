@@ -219,3 +219,45 @@ def test_bilingual_practice_is_private_and_idempotent(client):
     assert client.get(url, headers=other).json() == {}
     assert client.put(url, headers=owner, json={"lesson": "cycle", "action": "save", "answer": 1}).status_code == 422
     assert client.put(url, headers=owner, json={"lesson": "unknown", "action": "complete"}).status_code == 422
+
+
+def test_selected_insights(client, monkeypatch):
+    from app.services.llm_manager.manager import LLMProviderManager
+    auth = headers(register(client))
+    url = BASE + "/health-history/insights"
+    window = {"days": 7, "end": str(date.today())}
+    calls = []
+    def generate(self, **kwargs):
+        calls.append(kwargs["user_prompt"])
+        return SimpleNamespace(content='[{"topic":"sleep","action":"compare"}]')
+    monkeypatch.setattr(LLMProviderManager, "generate_text", generate)
+    result = client.post(BASE + "/health-profile/onboarding", headers=auth, json={
+        "profile": {"date_of_birth": "2000-05-05"},
+        "setup": {"goal": "Period & cycle", "answers": {"sleepGoals": "Private"}}})
+    assert result.status_code == 201
+    def preview():
+        return client.post(url + "/preview", headers=auth, json=window)
+    assert preview().status_code == 403
+    permissions = BASE + "/health-profile/permissions"
+    client.patch(permissions, headers=auth, json={"ai_health_personalization_enabled": True})
+    before = preview().json()
+    body = dict(window, consent=True, evidence=before)
+    assert client.post(url, headers=auth, json=body).json()["mode"] == "setup"
+    entries = [{"kind": "sleep", "day": str(date.today() - timedelta(days=i)),
+                "value": str(hours), "note": "Private"} for i, hours in [(0, 6), (6, 7), (7, 8), (13, 8), (14, 9)]]
+    assert client.put(BASE + "/journal/entries", headers=auth, json={"entries": entries}).status_code == 200
+    assert client.post(url, headers=auth, json=body).status_code == 409
+    facts = preview().json()
+    assert facts["cycle"]["focus"]
+    sleep = facts["sleep"]
+    assert sleep["focus"] and sleep["logged"] == sleep["previous"] == 2
+    assert sleep["average_hours"] == 6.5 and sleep["previous_hours"] == 8
+    body["evidence"] = {"sleep": sleep}
+    assert client.post(url, headers=auth, json=dict(body, consent=False)).status_code == 422
+    assert not calls
+    assert client.post(url, headers=auth, json=body).json()["mode"] == "ai"
+    assert all(s not in calls[0] for s in ["Private", "cycle", window["end"]])
+    monkeypatch.setattr(LLMProviderManager, "generate_text", lambda *a, **kw: SimpleNamespace(content="unsafe"))
+    assert client.post(url, headers=auth, json=body).json()["mode"] == "summary"
+    client.patch(permissions, headers=auth, json={"ai_health_personalization_enabled": False})
+    assert client.post(url, headers=auth, json=body).status_code == 403
