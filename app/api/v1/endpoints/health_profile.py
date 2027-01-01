@@ -19,6 +19,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 
 from app.api.dependencies import get_current_user
+from app.api.v1.endpoints.journal import Setup, save_setup
 from app.db.dependencies import get_db
 from app.schemas.health_profile import (
     HealthConditionCreate,
@@ -48,8 +49,9 @@ router = APIRouter(tags=["health-profile"])
 
 
 class OnboardingRequest(BaseModel):
+    setup: Setup | None = None
     profile: HealthProfileCreate
-    period: PeriodLogCreate
+    period: PeriodLogCreate | None = None
     conditions: list[HealthConditionCreate] = Field(default_factory=list, max_length=10)
 
 
@@ -64,9 +66,14 @@ def onboard(body: OnboardingRequest, current_user: StoredUser = Depends(get_curr
             profile = profiles.create_profile(authenticated_user_id=current_user.id, data=body.profile)
         except ProfileAlreadyExistsError as exc:
             raise HTTPException(409, "Profile already exists. Sign in again to load it.") from exc
-        CycleService(db).log_period(current_user.id, body.period)
+        if body.setup:
+            save_setup(db, profile.id, body.setup)
+        if body.period is not None:
+            CycleService(db).log_period(current_user.id, body.period)
         for condition in body.conditions:
             profiles.add_condition(authenticated_user_id=current_user.id, data=condition)
+        # Commit the final savepoint, including setup-only submissions.
+        db.commit()
         return profile
 
 

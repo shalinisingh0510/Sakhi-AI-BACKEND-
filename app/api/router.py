@@ -9,6 +9,7 @@ from app.api.v1.endpoints.chat import router as chat_router
 from app.api.v1.endpoints.conversations import router as conversations_router
 from app.api.v1.endpoints.feedback import router as feedback_router
 from app.api.v1.endpoints.health import router as health_router
+from app.api.v1.endpoints.journal import router as journal_router
 from app.api.v1.endpoints.health_profile import router as health_profile_router
 from app.api.v1.endpoints.lessons import router as lessons_router
 from app.api.v1.endpoints.media import router as media_router
@@ -47,6 +48,7 @@ api_router.include_router(integrations_router, prefix="/api/v1")
 api_router.include_router(food_vision_router, prefix="/api/v1")
 api_router.include_router(insights_router, prefix="/api/v1")
 api_router.include_router(health_router, prefix="/api/v1")
+api_router.include_router(journal_router, prefix="/api/v1")
 api_router.include_router(health_profile_router, prefix="/api/v1")
 api_router.include_router(auth_router, prefix="/api/v1")
 api_router.include_router(auth_router)  # Expose without /api/v1 for frontend compatibility

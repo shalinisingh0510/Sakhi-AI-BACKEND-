@@ -13,6 +13,7 @@ from app.db.base import Base  # noqa: F401 — re-export for Alembic
 from app.models.activity import ActivityLog
 from app.models.energy_log import EnergyLog
 from app.models.health_profile import HealthCondition, HealthProfile
+from app.models.journal import JournalEntry, PartnerAccess
 from app.models.menstrual_cycle import MenstrualCycle
 from app.models.mood_log import MoodLog
 from app.models.nutrition import Food, FoodServingOption, NutritionLog, NutritionLogItem
@@ -29,6 +30,8 @@ from app.models.learning import LearningContent, LearningProgress, LearningBookm
 # This ensures Alembic can discover all models when it imports Base
 __all__ = [
     "ActivityLog",
+    "JournalEntry",
+    "PartnerAccess",
     "SubscriptionPlan",
     "UserSubscription",
     "AdPlacementConfig",

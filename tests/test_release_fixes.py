@@ -133,3 +133,33 @@ def test_logout_revokes_refresh_even_after_access_expires(client):
     body = {"refresh_token": session["refresh_token"]}
     assert client.post(BASE + "/auth/logout", headers={"Authorization": "Bearer expired"}, json=body).status_code == 204
     assert client.post(BASE + "/auth/refresh", json=body).status_code == 401
+
+
+def test_journal_onboarding_and_partner_isolation(client):
+    owner = headers(register(client))
+    other = client.post(BASE + "/auth/register", json={**ACCOUNT, "email": "other@example.com"})
+    assert other.status_code == 201
+    partner = headers(other.json())
+    profile = {"date_of_birth": "2000-05-05"}
+    due = str(date.today() + timedelta(days=210))
+    for auth, setup in [(owner, {"goal": "Pregnancy", "due": due, "answers": {"history": "Private"}}),
+                        (partner, {"goal": "Wellbeing"})]:
+        response = client.post(BASE + "/health-profile/onboarding", headers=auth,
+                               json={"profile": profile, "setup": setup})
+        assert response.status_code == 201, response.text
+    assert client.get(BASE + "/cycles/periods", headers=owner).json() == []
+    journal = BASE + "/journal"
+    day = str(date.today())
+    entry = {"kind": "sleep", "day": day, "value": "7.5"}
+    assert client.put(journal + "/entries", headers=owner, json={"entries": [entry]}).status_code == 200
+    code = client.post(journal + "/invite", headers=owner).json()["code"]
+    assert client.post(journal + "/pair", headers=partner, json={"code": code}).status_code == 200
+    assert client.post(journal + "/pair", headers=partner, json={"code": code}).status_code == 422
+    view = client.get(journal, headers=partner).json()
+    assert view["sharedWeek"] == 10 and view["due"] is None and view["entries"] == []
+    assert view["setup"]["answers"] == {}
+    assert not client.delete(journal + "/sleep/" + day, headers=partner).json()["removed"]
+    assert client.get(journal, headers=owner).json()["entries"][0]["value"] == "7.5"
+    assert client.delete(journal + "/due/profile", headers=owner).status_code == 200
+    assert client.get(journal, headers=partner).json()["sharedWeek"] is None
+    assert client.delete(BASE + "/auth/me", headers=owner).status_code == 204
