@@ -229,8 +229,9 @@ def test_selected_insights(client, monkeypatch):
     calls = []
     def generate(self, **kwargs):
         calls.append(kwargs["user_prompt"])
-        return SimpleNamespace(content='[{"topic":"sleep","action":"compare"}]')
-    monkeypatch.setattr(LLMProviderManager, "generate_text", generate)
+        report = kwargs["response_model"].model_validate({"items": [{"topic": "sleep", "action": "compare"}]})
+        return SimpleNamespace(structured_data=report.model_dump())
+    monkeypatch.setattr(LLMProviderManager, "generate_structured", generate)
     result = client.post(BASE + "/health-profile/onboarding", headers=auth, json={
         "profile": {"date_of_birth": "2000-05-05"},
         "setup": {"goal": "Period & cycle", "answers": {"sleepGoals": "Private"}}})
@@ -257,7 +258,7 @@ def test_selected_insights(client, monkeypatch):
     assert not calls
     assert client.post(url, headers=auth, json=body).json()["mode"] == "ai"
     assert all(s not in calls[0] for s in ["Private", "cycle", window["end"]])
-    monkeypatch.setattr(LLMProviderManager, "generate_text", lambda *a, **kw: SimpleNamespace(content="unsafe"))
+    monkeypatch.setattr(LLMProviderManager, "generate_structured", lambda *a, **kw: SimpleNamespace(structured_data={"items": [{"topic": "cycle", "action": "compare"}]}))
     assert client.post(url, headers=auth, json=body).json()["mode"] == "summary"
     client.patch(permissions, headers=auth, json={"ai_health_personalization_enabled": False})
     assert client.post(url, headers=auth, json=body).status_code == 403

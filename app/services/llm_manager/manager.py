@@ -143,11 +143,11 @@ class LLMProviderManager:
                     self.providers[provider.name].failures = 0
                     return response
                 except RateLimitException as e:
-                    logger.warning(f"Rate limit hit on {provider.name}: {e}")
+                    logger.warning("Rate limit hit on %s", provider.name)
                     time.sleep(2 ** attempts) # Exponential backoff
                 except ProviderException as e:
                     err_msg = str(e)
-                    logger.warning(f"Provider error on {provider.name}: {err_msg}")
+                    logger.warning("Structured response failed on %s (%s)", provider.name, type(e).__name__)
                     if "validation" in err_msg.lower() or "parse" in err_msg.lower():
                         # JSON parsing failed, try to add repair instruction to prompt
                         user_prompt += "\n\nWARNING: Your previous response was invalid JSON. Ensure you return ONLY a valid JSON object matching the schema."

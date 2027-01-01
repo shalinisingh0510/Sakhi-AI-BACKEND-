@@ -20,6 +20,7 @@ from app.models.mood_log import MoodLog
 from app.models.nutrition import NutritionLog
 from app.models.symptom_log import SymptomLog
 from app.services.llm_manager.manager import LLMProviderManager
+from app.services.llm_manager.models import ProviderName
 from app.services.longitudinal.data_service import LongitudinalDataService
 
 router = APIRouter(prefix="/health-history/insights", tags=["health-history-chat"])
@@ -39,6 +40,17 @@ class Evidence(BaseModel):
     average_hours: float | None = None
     previous_hours: float | None = None
     low_energy_days: int | None = None
+
+
+class InsightPick(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    topic: str
+    action: Literal["track", "compare", "reflect"]
+
+
+class InsightReport(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    items: list[InsightPick] = Field(min_length=1, max_length=2)
 
 
 class Selection(Window):
@@ -145,10 +157,14 @@ def insights(body: Selection, request: Request, response: Response,
     if not any(v.logged for v in chosen.values()):
         return {"mode": "setup", "items": fallback}
     try:
-        result = LLMProviderManager(request.app.state.settings).generate_text(
+        manager = LLMProviderManager(request.app.state.settings)
+        # Prefer the configured JSON provider for this request only.
+        manager.default_priority.sort(key=lambda name: name != ProviderName.GROQ)
+        result = manager.generate_structured(
+            response_model=InsightReport,
             system_prompt=(
                 "Select the most useful personal tracking insights from the supplied evidence. "
-                "Return only a JSON array of exactly two distinct topics (one if only one available), "
+                f"Return a JSON object with an items array of exactly {len(ranked)} distinct topics, "
                 'each like {"topic":"sleep","action":"compare"}. Use only supplied topics and their allowed actions. '
                 "Prioritize onboarding interests (focus) and observed logs. Include at least one topic with logs. "
                 "Compare means review two periods of equal length, reflect means review context, track means add a log. "
@@ -157,8 +173,8 @@ def insights(body: Selection, request: Request, response: Response,
             ),
             user_prompt=json.dumps({"days_per_window": body.days, "evidence": {
                 k: v.model_dump(exclude_none=True) for k, v in chosen.items()}, "options": options}),
-            temperature=0.1, max_tokens=160)
-        items = json.loads(result.content)
+            temperature=0.1, max_tokens=2048)
+        items = result.structured_data["items"]
         if (not isinstance(items, list) or len(items) != len(ranked)
                 or any(set(i) != {"topic", "action"} or i["action"] not in options[i["topic"]] for i in items)
                 or len({i["topic"] for i in items}) != len(items)
