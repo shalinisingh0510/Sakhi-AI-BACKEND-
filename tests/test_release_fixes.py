@@ -262,3 +262,43 @@ def test_selected_insights(client, monkeypatch):
     assert client.post(url, headers=auth, json=body).json()["mode"] == "summary"
     client.patch(permissions, headers=auth, json={"ai_health_personalization_enabled": False})
     assert client.post(url, headers=auth, json=body).status_code == 403
+
+
+def test_calendar_and_patterns_isolation(client, db):
+    from uuid import uuid4
+    from app.models.health_profile import HealthProfile
+    from app.models.menstrual_cycle import PeriodLog
+    from app.models.symptom_log import SymptomLog
+
+    owner = headers(register(client))
+    other = headers(client.post(BASE + "/auth/register", json={**ACCOUNT, "email": "second@example.com"}).json())
+    profile = {"date_of_birth": "2000-01-01", "cycle_tracking_enabled": True}
+    for auth in (owner, other):
+        r = client.post(BASE + "/health-profile/onboarding", headers=auth, json={"profile": profile})
+        assert r.status_code == 201, r.text
+    user = client.get(BASE + "/auth/me", headers=owner).json()
+    pid = db.query(HealthProfile).filter_by(user_id=user["id"]).one().id
+    today = date.today()
+    for i in range(25):
+        start = today - timedelta(days=3 + i*28)
+        db.add(PeriodLog(id=str(uuid4()), health_profile_id=pid, start_date=start,
+                         end_date=start + timedelta(days=3), flow="LIGHT"))
+        if i < 3:
+            db.add(SymptomLog(id=str(uuid4()), health_profile_id=pid, symptom_code="CRAMPS",
+                              start_date=start + timedelta(days=3), category="PAIN", severity="MILD"))
+    db.commit()
+    assert client.get(BASE + "/cycles/current", headers=owner).json()["current_cycle_day"] == 4
+    patterns = BASE + "/wellness/patterns?time_range=90d"
+    match = client.get(patterns, headers=owner).json()["symptom_patterns"][0]
+    assert match["period_occurrences"] == match["periods_observed"] == 3
+    assert not client.get(patterns, headers=other).json()["symptom_patterns"]
+    calendar = BASE + f"/cycles/calendar?year={today.year}&month={today.month}"
+    current = client.get(calendar, headers=owner).json()["days"][today.day-1]
+    assert current["is_period_day"] and current["symptom_codes"] == ["CRAMPS"]
+    assert current["period_id"]
+    assert not any(d["period_id"] or d["symptom_codes"] for d in client.get(calendar, headers=other).json()["days"])
+    old = BASE + f"/cycles/calendar?year={start.year}&month={start.month}"
+    assert client.get(old, headers=owner).json()["days"][start.day-1]["is_period_day"]
+    client.patch(BASE + "/health-profile/permissions", headers=owner, json={"cycle_tracking_enabled": False})
+    assert client.get(calendar, headers=owner).status_code == 403
+    assert client.get(patterns, headers=owner).json()["symptom_patterns"][0]["cycle_correlation"] is None

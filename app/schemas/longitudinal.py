@@ -34,4 +34,6 @@ class SymptomPattern(BaseModel):
     symptom_code: str
     occurrences: int
     confidence: InsightConfidence
+    period_occurrences: int | None = None
+    periods_observed: int | None = None
     cycle_correlation: str | None = None # e.g. "cycle days 1-4"

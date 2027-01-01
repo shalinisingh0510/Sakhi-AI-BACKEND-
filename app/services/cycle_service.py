@@ -13,7 +13,8 @@ Sensitive values (period dates, notes, flow) are NEVER logged.
 from __future__ import annotations
 
 import logging
-from datetime import date
+import calendar
+from datetime import date, timedelta
 from typing import Any
 from uuid import uuid4
 
@@ -21,6 +22,7 @@ from fastapi import HTTPException
 from sqlalchemy.orm import Session
 
 from app.db.transaction import transactional
+from app.models.symptom_log import SymptomLog
 from app.domain.health.age_policy import AgePolicy
 from app.domain.health.feature_policy import HealthFeaturePolicy
 from app.domain.health.privacy import HealthPrivacyGate
@@ -228,10 +230,81 @@ class CycleService:
         )
 
     def get_calendar(self, user_id: str, year: int, month: int) -> CalendarResponse:
-        # Simplified for Phase 2: return skeleton response. Actual populating logic belongs here
-        # or in frontend. For now, returning empty days list to satisfy API contract.
+        """Build a month view from logged periods and current estimates."""
         profile = self._assert_cycle_access(user_id)
-        return CalendarResponse(year=year, month=month, days=[])
+        today = date.today()
+        last_day = calendar.monthrange(year, month)[1]
+        first = date(year, month, 1)
+        last = date(year, month, last_day)
+        periods = self._period_repo.overlapping(profile.id, first, last)
+        current = self.get_current_cycle(user_id, today=today)
+
+        # Period duration is user-entered when available. If it is unknown,
+        # show only the recorded start day instead of inventing duration.
+        symptoms: dict[date, set[str]] = {}
+        rows = self._session.query(SymptomLog.start_date, SymptomLog.symptom_code).filter(
+            SymptomLog.health_profile_id == profile.id, SymptomLog.start_date.between(first, last)
+        )
+        for start, code in rows:
+            symptoms.setdefault(start, set()).add(code)
+
+        logged_days: dict[date, PeriodLog] = {}
+        for period in periods:
+            end = period.end_date or period.start_date
+            cursor = max(first, period.start_date)
+            while cursor <= min(end, last):
+                logged_days[cursor] = period
+                cursor += timedelta(days=1)
+
+        estimated_period_days: set[date] = set()
+        if current.estimated_next_period:
+            typical_duration = next(
+                (int(c.period_duration_days) for c in self._cycle_repo.list_completed_by_profile(profile.id)
+                 if c.period_duration_days),
+                5,
+            )
+            estimated_period_days = {
+                current.estimated_next_period.date + timedelta(days=offset)
+                for offset in range(max(1, min(typical_duration, 10)))
+            }
+
+        fertile_start = current.estimated_fertile_window.start if current.estimated_fertile_window else None
+        fertile_end = current.estimated_fertile_window.end if current.estimated_fertile_window else None
+        ovulation = current.estimated_ovulation.date if current.estimated_ovulation else None
+        days = []
+        for day_number in range(1, last_day + 1):
+            day = date(year, month, day_number)
+            log = logged_days.get(day)
+            period_day = log is not None
+            estimated_period = day in estimated_period_days and not period_day
+            estimated_ovulation = day == ovulation
+            estimated_fertile = bool(fertile_start and fertile_end and fertile_start <= day <= fertile_end)
+            states = []
+            if period_day:
+                states.append("logged period")
+            if estimated_period:
+                states.append("estimated period")
+            if estimated_ovulation:
+                states.append("estimated ovulation")
+            elif estimated_fertile:
+                states.append("estimated fertile day")
+            if day == today:
+                states.append("today")
+            days.append(CalendarDay(
+                date=day,
+                is_period_day=period_day,
+                is_today=day == today,
+                is_estimated_period=estimated_period,
+                is_estimated_ovulation=estimated_ovulation,
+                is_estimated_fertile=estimated_fertile,
+                flow=log.flow if log else None,
+                period_id=log.id if log else None,
+                period_start=log.start_date if log else None,
+                period_end=log.end_date if log else None,
+                symptom_codes=sorted(symptoms.get(day, ())),
+                aria_label=f"{day.strftime('%B')} {day.day}" + (f", {', '.join(states)}" if states else ""),
+            ))
+        return CalendarResponse(year=year, month=month, days=days)
 
     def list_periods(self, user_id: str) -> list[PeriodLogResponse]:
         profile = self._assert_cycle_access(user_id)
@@ -323,7 +396,7 @@ class CycleService:
         self._session.flush()
 
         # 2. Rebuild cycles from raw period logs
-        period_logs = self._period_repo.list_by_profile_asc(health_profile_id, limit=100)
+        period_logs = self._period_repo.list_by_profile_asc(health_profile_id, limit=None)
         engine_logs = [
             cycle_engine.PeriodRecord(start_date=p.start_date, end_date=p.end_date)
             for p in period_logs

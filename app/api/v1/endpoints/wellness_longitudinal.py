@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, timedelta
 from typing import List
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
@@ -46,9 +46,9 @@ def get_wellness_trends(
     start_date, end_date = get_date_range(target_date, time_range)
     
     # Previous period for comparison
-    days_in_range = (end_date - start_date).days
-    prev_end_date = start_date - type(end_date - start_date)(days=1)
-    prev_start_date = prev_end_date - type(end_date - start_date)(days=days_in_range)
+    days_in_range = (end_date - start_date).days + 1
+    prev_end_date = start_date - timedelta(days=1)
+    prev_start_date = start_date - timedelta(days=days_in_range)
     
     # Get current period data
     curr_energy = data_service.get_energy_history(current_user.id, start_date, end_date)
@@ -98,10 +98,10 @@ def get_wellness_patterns(
     start_date, end_date = get_date_range(target_date, time_range)
     
     symptoms = data_service.get_symptom_history(current_user.id, start_date, end_date)
-    cycle_logs = data_service.get_cycle_history(current_user.id, start_date, end_date)
+    period_logs = data_service.get_period_history(current_user.id, start_date, end_date)
     
     frequent = SymptomPatternEngine.find_frequent_symptoms(symptoms)
-    correlated = SymptomPatternEngine.find_cycle_correlations(symptoms, cycle_logs)
+    correlated = SymptomPatternEngine.find_cycle_correlations(symptoms, period_logs)
     
     # Merge them or just return correlated if preferred. Let's return correlated + anything frequent not in correlated
     correlated_codes = {p.symptom_code for p in correlated}

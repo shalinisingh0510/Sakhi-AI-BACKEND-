@@ -10,7 +10,8 @@ def test_date_range():
     target = date(2026, 8, 27)
     start, end = get_date_range(target, "30d")
     assert end == target
-    assert start == date(2026, 7, 28)
+    assert start == date(2026, 7, 29)
+    assert (end - start).days + 1 == 30
 
 def test_context_router_scopes():
     # Should detect ENERGY and SYMPTOMS

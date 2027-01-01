@@ -1,7 +1,7 @@
 """Health Context Builder to assemble data for AI personalization."""
 from __future__ import annotations
 
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from typing import Literal, Sequence
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
@@ -67,7 +67,7 @@ class HealthContextBuilder:
             
         if "ENERGY" in scopes or "LONGITUDINAL" in scopes:
             curr_energy = self.data_service.get_energy_history(self.user_id, start_30d, end_30d)
-            prev_energy = self.data_service.get_energy_history(self.user_id, start_60d, start_30d)
+            prev_energy = self.data_service.get_energy_history(self.user_id, start_60d, start_30d - timedelta(days=1))
             trend = WellnessTrendEngine.analyze_energy_trend(curr_energy, prev_energy)
             
             context.energy_trends = {
@@ -86,7 +86,7 @@ class HealthContextBuilder:
             
         if "ACTIVITY" in scopes or "LONGITUDINAL" in scopes:
             curr_act = self.data_service.get_activity_history(self.user_id, start_30d, end_30d)
-            prev_act = self.data_service.get_activity_history(self.user_id, start_60d, start_30d)
+            prev_act = self.data_service.get_activity_history(self.user_id, start_60d, start_30d - timedelta(days=1))
             trend = WellnessTrendEngine.analyze_activity_trend(curr_act, prev_act)
             
             context.activity_trends = {

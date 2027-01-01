@@ -118,7 +118,7 @@ def get_statistics(
 
 @router.get("/calendar", response_model=CalendarResponse)
 def get_calendar(
-    year: int = Query(...),
+    year: int = Query(..., ge=1, le=9999),
     month: int = Query(..., ge=1, le=12),
     current_user: StoredUser = Depends(get_current_user),
     cycle_service: CycleService = Depends(get_cycle_service),

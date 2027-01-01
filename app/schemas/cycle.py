@@ -217,6 +217,10 @@ class CalendarDay(BaseModel):
     is_estimated_ovulation: bool = False
     is_estimated_fertile: bool = False
     flow: Optional[str] = None
+    period_id: Optional[str] = None
+    period_start: Optional[date] = None
+    period_end: Optional[date] = None
+    symptom_codes: list[str] = Field(default_factory=list)
     # ARIA label for accessibility
     aria_label: str = ""
 

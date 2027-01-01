@@ -7,7 +7,10 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.models.health_profile import HealthProfile
-from app.models.menstrual_cycle import MenstrualCycle
+from app.models.menstrual_cycle import PeriodLog
+from app.repositories.cycle import PeriodLogRepository
+from app.domain.health.age_policy import AgePolicy
+from app.domain.health.feature_policy import HealthFeaturePolicy
 from app.models.symptom_log import SymptomLog
 from app.models.mood_log import MoodLog
 from app.models.energy_log import EnergyLog
@@ -25,19 +28,13 @@ class LongitudinalDataService:
     def get_user_profile(self, user_id: str) -> Optional[HealthProfile]:
         return self.db.execute(select(HealthProfile).where(HealthProfile.user_id == user_id)).scalar_one_or_none()
 
-    def get_cycle_history(self, user_id: str, start_date: date, end_date: date) -> Sequence[MenstrualCycle]:
-        profile_id = self._get_profile_id(user_id)
-        if not profile_id:
+    def get_period_history(self, user_id: str, start_date: date, end_date: date) -> Sequence[PeriodLog]:
+        profile = self.get_user_profile(user_id)
+        if not profile or not HealthFeaturePolicy.build(
+            age_policy=AgePolicy.from_dob(profile.date_of_birth), profile=profile
+        ).can_use_cycle_tracking():
             return []
-        
-        # Note: MenstrualCycle uses cycle_start_date instead of log_date
-        stmt = select(MenstrualCycle).where(
-            MenstrualCycle.health_profile_id == profile_id,
-            MenstrualCycle.cycle_start_date >= start_date,
-            MenstrualCycle.cycle_start_date <= end_date
-        ).order_by(MenstrualCycle.cycle_start_date.asc())
-        
-        return self.db.scalars(stmt).all()
+        return PeriodLogRepository(self.db).overlapping(profile.id, start_date, end_date)
 
     def get_symptom_history(self, user_id: str, start_date: date, end_date: date) -> Sequence[SymptomLog]:
         profile_id = self._get_profile_id(user_id)

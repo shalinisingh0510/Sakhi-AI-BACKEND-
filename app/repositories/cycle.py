@@ -33,7 +33,7 @@ class PeriodLogRepository(BaseRepository[PeriodLog]):
     def list_by_profile(
         self,
         health_profile_id: str,
-        limit: int = 24,
+        limit: int | None = 24,
     ) -> list[PeriodLog]:
         """Return recent period logs, newest first."""
         return (
@@ -47,14 +47,21 @@ class PeriodLogRepository(BaseRepository[PeriodLog]):
     def list_by_profile_asc(
         self,
         health_profile_id: str,
-        limit: int = 24,
+        limit: int | None = 24,
     ) -> list[PeriodLog]:
-        """Return period logs sorted ascending (oldest first) — used by cycle engine."""
+        """Select the most recent window first, then restore chronological order."""
+        return self.list_by_profile(health_profile_id, limit)[::-1]
+
+    def overlapping(self, profile_id: str, start: date, end: date) -> list[PeriodLog]:
+        """An open-ended log confirms only its start day."""
         return (
             self._session.query(PeriodLog)
-            .filter(PeriodLog.health_profile_id == health_profile_id)
+            .filter(
+                PeriodLog.health_profile_id == profile_id,
+                PeriodLog.start_date <= end,
+                (PeriodLog.start_date >= start) | (PeriodLog.end_date >= start),
+            )
             .order_by(PeriodLog.start_date.asc())
-            .limit(limit)
             .all()
         )
 
