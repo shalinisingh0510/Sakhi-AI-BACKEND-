@@ -162,6 +162,11 @@ class EmailService:
         )
 
     def send_notification(self, *, to: str, name: str, title: str, body: str) -> bool:
+        import html
+
+        safe_name = html.escape(name)
+        safe_title = html.escape(title)
+        safe_body = html.escape(body)
         return self._backend.send(
             EmailMessage(
                 to=to,
@@ -173,9 +178,9 @@ class EmailService:
                     "The Sakhi AI Team"
                 ),
                 body_html=(
-                    f"<p>Hi <strong>{name}</strong>,</p>"
-                    f"<h3>{title}</h3>"
-                    f"<p>{body}</p>"
+                    f"<p>Hi <strong>{safe_name}</strong>,</p>"
+                    f"<h3>{safe_title}</h3>"
+                    f"<p>{safe_body}</p>"
                     "<p>The Sakhi AI Team</p>"
                 ),
             )

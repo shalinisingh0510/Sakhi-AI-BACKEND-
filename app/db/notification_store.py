@@ -109,7 +109,7 @@ class PostgresNotificationStore:
         params: list[object] = [user_id]
         if unread_only:
             query += " AND is_read = 0"
-        query += " ORDER BY created_at DESC"
+        query += " ORDER BY created_at DESC, id DESC"
         with self._pool.connection(timeout=2.0) as conn:
             with conn.cursor(row_factory=dict_row) as cursor:
                 rows = cursor.execute(query, params).fetchall()
@@ -139,7 +139,7 @@ class PostgresNotificationStore:
             cursor = conn.execute(
                 """
                 UPDATE notifications
-                SET is_read = 1, read_at = %s
+                SET is_read = 1, read_at = COALESCE(read_at, %s)
                 WHERE id = %s AND user_id = %s
                 """,
                 (timestamp, notification_id, user_id),
