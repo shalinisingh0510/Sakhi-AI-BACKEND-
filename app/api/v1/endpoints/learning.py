@@ -59,6 +59,7 @@ from app.schemas.learning import (
     RecommendationListResponse,
 )
 from app.services.auth import StoredUser
+from app.schemas.auth import LOCALE_TO_LANGUAGE
 from app.services.learning_service import LearningContentNotFoundError, TopicNotFoundError, LearningService
 from app.services.learning_recommendations import LearningRecommendationService
 from app.models.health_profile import HealthProfile
@@ -104,8 +105,12 @@ def get_learning_context(
     current_user: StoredUser | None = Depends(get_current_user_optional),
     db: Session = Depends(get_db)
 ) -> dict:
-    lang_map = {"english": "en", "hindi": "hi", "marathi": "mr"}
-    user_lang = lang_map.get((current_user.preferred_language or "").lower(), "en") if current_user else "en"
+    language_codes = {name: code for code, name in LOCALE_TO_LANGUAGE.items()}
+    if current_user:
+        raw_language = (current_user.preferred_language or "english").strip().lower()
+        user_lang = raw_language if raw_language in LOCALE_TO_LANGUAGE else language_codes.get(raw_language, "en")
+    else:
+        user_lang = "en"
 
     user_audience = "TEEN"
     if current_user:
