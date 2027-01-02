@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import date
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
@@ -90,11 +91,12 @@ def delete_period(
 
 @router.get("/current", response_model=CurrentCycleResponse)
 def get_current_cycle(
+    local_date: date | None = None,
     current_user: StoredUser = Depends(get_current_user),
     cycle_service: CycleService = Depends(get_cycle_service),
 ) -> Any:
     """Get the current cycle dashboard summary (with estimates)."""
-    return cycle_service.get_current_cycle(current_user.id)
+    return cycle_service.get_current_cycle(current_user.id, today=local_date)
 
 
 @router.get("", response_model=list[MenstrualCycleResponse])

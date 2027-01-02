@@ -11,9 +11,10 @@ from __future__ import annotations
 
 from datetime import date, datetime
 from enum import Enum
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from typing import Optional
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field
 
 
 # ---------------------------------------------------------------------------
@@ -56,7 +57,20 @@ class DataQuality(str, Enum):
 # ---------------------------------------------------------------------------
 
 
-class PeriodLogCreate(BaseModel):
+class PeriodDates(BaseModel):
+    # Optional for older clients. Determine the local day from the server clock.
+    time_zone: str | None = Field(default=None, max_length=80)
+
+    def local_today(self) -> date:
+        if self.time_zone is None:
+            return date.today()
+        try:
+            return datetime.now(ZoneInfo(self.time_zone)).date()
+        except (ValueError, ZoneInfoNotFoundError) as exc:
+            raise ValueError("Invalid time zone.") from exc
+
+
+class PeriodLogCreate(PeriodDates):
     """Create a new period log entry.
 
     Only start_date is required — users may not know the end date yet.
@@ -73,24 +87,15 @@ class PeriodLogCreate(BaseModel):
         default=None, max_length=500, description="Optional free-text notes"
     )
 
-    @field_validator("start_date")
-    @classmethod
-    def validate_start_not_future(cls, v: date) -> date:
-        if v > date.today():
-            raise ValueError("Period start date cannot be in the future.")
-        return v
-
-    @field_validator("end_date", mode="before")
-    @classmethod
-    def validate_end_after_start(cls, v: Optional[date]) -> Optional[date]:
-        return v  # Cross-field validation handled in model_validator below
-
-    def model_post_init(self, __context: object) -> None:  # type: ignore[override]
+    def model_post_init(self, __context: object) -> None:
+        today = self.local_today()
+        if self.start_date > today or (self.end_date and self.end_date > today):
+            raise ValueError("Recorded period dates cannot be in the future.")
         if self.end_date is not None and self.end_date < self.start_date:
             raise ValueError("end_date cannot be before start_date.")
 
 
-class PeriodLogUpdate(BaseModel):
+class PeriodLogUpdate(PeriodDates):
     """Partial update for a period log."""
 
     end_date: Optional[date] = None
@@ -98,7 +103,9 @@ class PeriodLogUpdate(BaseModel):
     notes: Optional[str] = Field(default=None, max_length=500)
 
     def model_post_init(self, __context: object) -> None:  # type: ignore[override]
-        pass  # Cross-field validation done in service layer where start_date is available.
+        today = self.local_today()
+        if self.end_date and self.end_date > today:
+            raise ValueError("Recorded period end cannot be in the future.")
 
 
 class PeriodLogResponse(BaseModel):
@@ -171,6 +178,7 @@ class CurrentCycleResponse(BaseModel):
     IMPORTANT: These are ESTIMATES. The frontend must display them as such.
     """
 
+    needs_period_review: bool = False
     current_cycle_day: Optional[int] = None
     latest_period_start: Optional[date] = None
     data_quality: DataQuality = DataQuality.NO_DATA
