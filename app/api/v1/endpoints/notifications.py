@@ -76,16 +76,7 @@ def engine_status(
     """
     Returns the engine cadence status for the active user.
     """
-    current_idx = engine._user_topic_index.get(current_user.id, 0)
-    next_topic = ENGINE_TOPICS[current_idx % len(ENGINE_TOPICS)]
-    last_tick = engine._last_user_tick.get(current_user.id)
-    return {
-        "engine_active": True,
-        "cadence_hours": 2,
-        "supported_topics": ENGINE_TOPICS,
-        "next_scheduled_topic": next_topic,
-        "last_dispatched_at": last_tick.isoformat() if last_tick else None,
-    }
+    return engine.get_status(current_user.id)
 
 
 @router.post("/read-all", status_code=status.HTTP_200_OK)

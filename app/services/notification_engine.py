@@ -1,7 +1,8 @@
 from __future__ import annotations
 
 import logging
-from datetime import datetime, timezone, timedelta
+import threading
+from datetime import datetime, timezone
 from typing import Any
 
 from app.schemas.notification import (
@@ -196,6 +197,17 @@ class NotificationEngineService:
         self._last_user_tick: dict[str, datetime] = {}
         # Track rotating topic index per user: {user_id: int}
         self._user_topic_index: dict[str, int] = {}
+        # Per-user locks prevent concurrent ticks from bypassing cooldown or skipping topics
+        self._locks_guard = threading.Lock()
+        self._user_locks: dict[str, threading.Lock] = {}
+
+    def _get_user_lock(self, user_id: str) -> threading.Lock:
+        with self._locks_guard:
+            lock = self._user_locks.get(user_id)
+            if lock is None:
+                lock = threading.Lock()
+                self._user_locks[user_id] = lock
+            return lock
 
     def tick_user(
         self,
@@ -208,85 +220,94 @@ class NotificationEngineService:
         Evaluates the user's notification engine cadence.
         Default interval is 2 hours (7200 seconds).
         """
-        now = datetime.now(timezone.utc)
-        last_tick = self._last_user_tick.get(user_id)
+        user_lock = self._get_user_lock(user_id)
+        with user_lock:
+            now = datetime.now(timezone.utc)
+            last_tick = self._last_user_tick.get(user_id)
 
-        # 2-hour interval check
-        cooldown_seconds = 2 * 3600
-        if last_tick and not force:
-            elapsed = (now - last_tick).total_seconds()
-            if elapsed < cooldown_seconds:
-                remaining = int(cooldown_seconds - elapsed)
-                current_idx = self._user_topic_index.get(user_id, 0)
-                next_topic = ENGINE_TOPICS[current_idx % len(ENGINE_TOPICS)]
-                return EngineTickResponse(
-                    triggered=False,
-                    reason=f"2-Hour cooldown active ({remaining // 60}m {remaining % 60}s remaining).",
-                    next_topic=next_topic,
-                    next_trigger_in_seconds=remaining,
-                    notification=None,
-                    interval_hours=2,
-                )
+            # 2-hour interval check
+            cooldown_seconds = 2 * 3600
+            if last_tick and not force:
+                elapsed = (now - last_tick).total_seconds()
+                if elapsed < cooldown_seconds:
+                    remaining = int(cooldown_seconds - elapsed)
+                    current_idx = self._user_topic_index.get(user_id, 0)
+                    next_topic = ENGINE_TOPICS[current_idx % len(ENGINE_TOPICS)]
+                    return EngineTickResponse(
+                        triggered=False,
+                        reason=f"2-Hour cooldown active ({remaining // 60}m {remaining % 60}s remaining).",
+                        next_topic=next_topic,
+                        next_trigger_in_seconds=remaining,
+                        notification=None,
+                        interval_hours=2,
+                    )
 
-        # Select topic
-        if topic and topic in TOPIC_TEMPLATES:
-            selected_topic = topic
-        else:
+            # Select topic and advance rotation when auto-selecting
             current_idx = self._user_topic_index.get(user_id, 0)
-            selected_topic = ENGINE_TOPICS[current_idx % len(ENGINE_TOPICS)]
-        user = self._auth_store.get_by_id(user_id) if self._auth_store else None
-        is_hindi = bool(user and getattr(user, "preferred_language", "").lower() in ("hindi", "hi"))
-        template_source = TOPIC_TEMPLATES_HI if is_hindi else TOPIC_TEMPLATES
-        templates = template_source.get(selected_topic, template_source["period_cycle"])
-        # Rotate sub-template based on current timestamp
-        template = templates[int(now.timestamp()) % len(templates)]
+            if topic and topic in TOPIC_TEMPLATES:
+                selected_topic = topic
+                next_idx = current_idx
+            else:
+                selected_topic = ENGINE_TOPICS[current_idx % len(ENGINE_TOPICS)]
+                next_idx = current_idx + 1
 
-        notification = self._notification_service.create_notification(
-            user_id=user_id,
-            title=template["title"],
-            body=template["body"],
-            notification_type=template["type"],
-            metadata={
-                **template.get("metadata", {}),
-                "dispatched_by": "notification_engine_v1",
-                "cadence_hours": "2",
-                "timestamp": now.isoformat(),
-            },
-        )
+            user = self._auth_store.get_by_id(user_id) if self._auth_store else None
+            pref_lang = getattr(user, "preferred_language", "") if user else ""
+            is_hindi = isinstance(pref_lang, str) and pref_lang.lower() in ("hindi", "hi")
+            template_source = TOPIC_TEMPLATES_HI if is_hindi else TOPIC_TEMPLATES
+            templates = template_source.get(selected_topic, template_source["period_cycle"])
+            # Rotate sub-template based on current timestamp
+            template = templates[int(now.timestamp()) % len(templates)]
 
-        self._last_user_tick[user_id] = now
-        next_idx = self._user_topic_index.get(user_id, 0)
-        next_topic = ENGINE_TOPICS[next_idx % len(ENGINE_TOPICS)]
+            notification = self._notification_service.create_notification(
+                user_id=user_id,
+                title=template["title"],
+                body=template["body"],
+                notification_type=template["type"],
+                metadata={
+                    **template.get("metadata", {}),
+                    "dispatched_by": "notification_engine_v1",
+                    "cadence_hours": "2",
+                    "timestamp": now.isoformat(),
+                },
+            )
 
-        return EngineTickResponse(
-            triggered=True,
-            reason=f"Dispatched {selected_topic} alert for 2-hour cadence.",
-            next_topic=next_topic,
-            next_trigger_in_seconds=cooldown_seconds,
-            notification=notification,
-            interval_hours=2,
-        )
+            self._last_user_tick[user_id] = now
+            self._user_topic_index[user_id] = next_idx
+            next_topic = ENGINE_TOPICS[next_idx % len(ENGINE_TOPICS)]
+
+            return EngineTickResponse(
+                triggered=True,
+                reason=f"Dispatched {selected_topic} alert for 2-hour cadence.",
+                next_topic=next_topic,
+                next_trigger_in_seconds=cooldown_seconds,
+                notification=notification,
+                interval_hours=2,
+            )
 
     def get_status(self, user_id: str) -> dict[str, Any]:
         """
         Returns the cadence status for a user, including next topic and cooldown remaining.
         """
-        current_idx = self._user_topic_index.get(user_id, 0)
-        next_topic = ENGINE_TOPICS[current_idx % len(ENGINE_TOPICS)]
-        last_tick = self._last_user_tick.get(user_id)
-        
+        with self._get_user_lock(user_id):
+            current_idx = self._user_topic_index.get(user_id, 0)
+            next_topic = ENGINE_TOPICS[current_idx % len(ENGINE_TOPICS)]
+            last_tick = self._last_user_tick.get(user_id)
+
         seconds_remaining = 0
         if last_tick:
             elapsed = (datetime.now(timezone.utc) - last_tick).total_seconds()
             seconds_remaining = max(0, int(2 * 3600 - elapsed))
 
+        last_iso = last_tick.isoformat() if last_tick else None
         return {
             "engine_active": True,
             "cadence_hours": 2,
             "interval_hours": 2,
             "supported_topics": ENGINE_TOPICS,
             "next_scheduled_topic": next_topic,
-            "last_triggered": last_tick.isoformat() if last_tick else None,
+            "last_triggered": last_iso,
+            "last_dispatched_at": last_iso,
             "seconds_remaining": seconds_remaining,
         }
 
@@ -319,14 +340,19 @@ class NotificationEngineService:
             "cta": "Start Learning",
         }
 
-        # If target user specified, send to that user
+        # If target user specified, send to that user (localized to their preference)
         if target_user_id:
+            target_user = self._auth_store.get_by_id(target_user_id) if self._auth_store else None
+            u_lang = getattr(target_user, "preferred_language", "") if target_user else ""
+            is_hi = isinstance(u_lang, str) and u_lang.lower() in ("hindi", "hi")
+            user_title = f"🎉 नया मॉड्यूल प्रकाशित: {title_str}" if is_hi else title
+            user_meta = {**metadata, "cta": "सीखना शुरू करें" if is_hi else "Start Learning"}
             item = self._notification_service.create_notification(
                 user_id=target_user_id,
-                title=title,
+                title=user_title,
                 body=body,
                 notification_type="module_published",
-                metadata=metadata,
+                metadata=user_meta,
             )
             return [item]
 
@@ -342,8 +368,8 @@ class NotificationEngineService:
 
                 for u in users:
                     uid = u["id"] if isinstance(u, dict) else getattr(u, "id", None)
-                    u_lang = (u.get("preferred_language") if isinstance(u, dict) else getattr(u, "preferred_language", "")) or ""
-                    is_hi = u_lang.lower() in ("hindi", "hi")
+                    u_lang = u.get("preferred_language") if isinstance(u, dict) else getattr(u, "preferred_language", "")
+                    is_hi = isinstance(u_lang, str) and u_lang.lower() in ("hindi", "hi")
                     user_title = f"🎉 नया मॉड्यूल प्रकाशित: {title_str}" if is_hi else title
                     user_meta = {**metadata, "cta": "सीखना शुरू करें" if is_hi else "Start Learning"}
                     if uid:
@@ -357,18 +383,6 @@ class NotificationEngineService:
                         created.append(notif)
             except Exception as e:
                 logger.warning(f"Broadcast lookup error: {e}")
-
-        # Fallback to single/system notification if no store users
-        if not created and target_user_id:
-            created.append(
-                self._notification_service.create_notification(
-                    user_id=target_user_id,
-                    title=title,
-                    body=body,
-                    notification_type="module_published",
-                    metadata=metadata,
-                )
-            )
 
         return created
 
