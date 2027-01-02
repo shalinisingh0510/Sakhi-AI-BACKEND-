@@ -21,9 +21,15 @@ from app.services.longitudinal.data_service import LongitudinalDataService
 router = APIRouter(tags=["health-history-chat"])
 
 
+class HistoryTurn(BaseModel):
+    role: Literal["user", "assistant"]
+    content: str = Field(min_length=1, max_length=2000)
+
+
 class HistoryQuestion(BaseModel):
     message: str = Field(min_length=1, max_length=2000)
     days: Literal[7, 30, 90] = 30
+    history: list[HistoryTurn] = Field(default_factory=list, max_length=6)
     topic: Literal["cycle", "symptoms", "mood", "energy", "nutrition", "activity"]
 
 
@@ -64,6 +70,8 @@ def ask_health_history(
         raise HTTPException(403, "This tracking category is disabled.")
     today = date.today()
     birth = profile.date_of_birth
+    if birth is None:
+        raise HTTPException(403, "Health history is unavailable for this profile.")
     age = today.year - birth.year - ((today.month, today.day) < (birth.month, birth.day))
     if age < 18:
         raise HTTPException(403, "Health history is unavailable for this profile.")
@@ -78,5 +86,10 @@ def ask_health_history(
     ]
     window = {"start": start.isoformat(), "end": today.isoformat(), "topic": payload.topic}
     context = {"age": age, **window, "records": records, "truncated": len(rows) > 200}
-    result = ai.answer_health_history(message=question, language=user.preferred_language, context=context)
+    result = ai.answer_health_history(
+        message=question,
+        language=user.preferred_language,
+        context=context,
+        history=[turn.model_dump() for turn in payload.history],
+    )
     return {"answer": result.answer, **window, "records_used": len(records), "truncated": len(rows) > 200}

@@ -8,6 +8,8 @@ from typing import List, Optional
 from sqlalchemy import select, and_, desc, func
 from sqlalchemy.orm import Session
 
+from app.models.health_profile import HealthProfile
+from app.models.journal import JournalEntry
 from app.models.learning import (
     LearningContent,
     LearningProgress,
@@ -32,6 +34,35 @@ class LearningRecommendationService:
         limit: int = 10,
         include_completed: bool = False,
     ) -> List[RecommendationResponse]:
+        # Read the onboarding track and explicit learning-interest fields only.
+        # Free-form answers can contain sensitive health details, so they are not used.
+        profile_id = self._db.scalar(
+            select(HealthProfile.id).where(HealthProfile.user_id == user_id)
+        )
+        setup = self._db.get(JournalEntry, (profile_id, "setup", "")) if profile_id else None
+        setup_value = setup.value if setup and isinstance(setup.value, dict) else {}
+        goal = str(setup_value.get("goal") or "").casefold()
+        answers = setup_value.get("answers") if isinstance(setup_value.get("answers"), dict) else {}
+        interest_values = []
+        for key in ("focus", "pregnancyTopics", "conceptionTopics"):
+            value = answers.get(key)
+            if isinstance(value, str):
+                interest_values.extend(part.strip().casefold() for part in value.split("·") if part.strip())
+            elif isinstance(value, list):
+                interest_values.extend(str(part).strip().casefold() for part in value if str(part).strip())
+        goal_terms = {
+            "period": ("period", "cycle", "menstrual"),
+            "cycle": ("period", "cycle", "menstrual"),
+            "pregnan": ("pregnancy", "pregnant", "prenatal"),
+            "conceiv": ("fertility", "conception", "ovulation", "trying to conceive"),
+            "wellbeing": ("wellbeing", "wellness", "mental health", "self care"),
+            "discharge": ("discharge", "vaginal health"),
+            "nutrition": ("nutrition", "weight", "food", "diet"),
+            "contraception": ("contraception", "birth control", "sexual health"),
+            "sexual": ("sexual health", "intimacy", "consent"),
+        }
+        track_terms = next((terms for marker, terms in goal_terms.items() if marker in goal), ())
+
         # 1. Fetch user's progress and bookmarks
         progress_items = self._db.scalars(
             select(LearningProgress).where(LearningProgress.user_id == user_id)
@@ -86,6 +117,21 @@ class LearningRecommendationService:
 
             score = 0.0
             reasons = []
+
+            # Match track and explicit interests against content metadata.
+            metadata = " ".join(
+                str(value or "")
+                for value in (content.title, content.description, content.category, content.tags)
+            ).casefold()
+            track_match = bool(track_terms) and any(term in metadata for term in track_terms)
+            interest_matches = sum(1 for interest in set(interest_values) if interest and interest in metadata)
+            if track_match:
+                score += 30.0
+                reasons.append("Matches your health track")
+            if interest_matches:
+                score += min(interest_matches * 12.0, 24.0)
+                if not track_match:
+                    reasons.append("Matches your learning interests")
 
             # CONTINUE LEARNING
             if content.id in in_progress_ids:
