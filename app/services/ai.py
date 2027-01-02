@@ -169,9 +169,12 @@ class AIService:
 
         return reply_response
 
-    def answer_health_history(self, *, message: str, language: str, context: dict) -> StructuredAIResponse:
+    def answer_health_history(
+        self, *, message: str, language: str, context: dict, history: list[dict[str, str]] | None = None
+    ) -> StructuredAIResponse:
         return self._generate_orchestrated_reply(
-            message, "My health history", self._normalize_language(language), [], health_context=context
+            message, "My health history", self._normalize_language(language),
+            history or [], health_context=context,
         )
 
     def create_conversation(
