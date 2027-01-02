@@ -63,7 +63,7 @@ def submit_checkin(
     current_user: StoredUser = Depends(get_current_user),
     wellness_service: WellnessService = Depends(get_wellness_service),
 ) -> Any:
-    """Submit the daily check-in (upserts mood/energy, replaces symptoms for that date)."""
+    """Submit the daily check-in (upserts mood/energy, merges additions and explicit symptom changes)."""
     return wellness_service.submit_daily_checkin(current_user.id, data)
 
 

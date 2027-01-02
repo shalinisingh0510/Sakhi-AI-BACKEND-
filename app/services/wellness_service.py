@@ -106,14 +106,18 @@ class WellnessService:
         cycle_id, cycle_day = self._determine_cycle(profile.id, data.log_date)
         
         with transactional(self._session):
+            # Serialize same-profile check-ins, including concurrent first saves.
+            self._session.query(HealthProfile.id).filter_by(id=profile.id).with_for_update().one()
             # Process Mood (1 per day)
             mood_resp = None
             if data.mood:
                 existing_mood = self._mood_repo.get_by_profile_and_date(profile.id, data.log_date)
                 if existing_mood:
                     existing_mood.mood_code = data.mood.mood_code.value
-                    existing_mood.intensity = data.mood.intensity.value
-                    existing_mood.notes = data.mood.notes
+                    if "intensity" in data.mood.model_fields_set:
+                        existing_mood.intensity = data.mood.intensity.value
+                    if "notes" in data.mood.model_fields_set:
+                        existing_mood.notes = data.mood.notes
                     existing_mood.cycle_id = cycle_id
                     existing_mood.cycle_day = cycle_day
                     mood_resp = existing_mood
@@ -137,7 +141,8 @@ class WellnessService:
                 existing_energy = self._energy_repo.get_by_profile_and_date(profile.id, data.log_date)
                 if existing_energy:
                     existing_energy.energy_level = data.energy.energy_level.value
-                    existing_energy.notes = data.energy.notes
+                    if "notes" in data.energy.model_fields_set:
+                        existing_energy.notes = data.energy.notes
                     existing_energy.cycle_id = cycle_id
                     existing_energy.cycle_day = cycle_day
                     energy_resp = existing_energy
@@ -159,45 +164,39 @@ class WellnessService:
             gamification = GamificationService(self._session)
             gamification.record_checkin(user_id, data.log_date, commit=False)
 
-            # Process Symptoms (delete old for this date and insert new, or just insert new)
-            # Simplest flow: clear today's symptoms and add the new ones in the checkin.
-            existing_symptoms = self._symptom_repo.list_by_profile_and_date(profile.id, data.log_date)
-            for s in existing_symptoms:
-                self._symptom_repo.delete(s)
-                
-            symptom_resps = []
-            for s_data in data.symptoms:
-                new_symptom = SymptomLog(
-                    id=str(uuid4()),
-                    health_profile_id=profile.id,
-                    symptom_code=s_data.symptom_code,
-                    category=s_data.category.value,
-                    severity=s_data.severity.value,
-                    start_date=data.log_date,
-                    end_date=s_data.end_date,
-                    notes=s_data.notes,
-                    cycle_id=cycle_id,
-                    cycle_day=cycle_day,
-                )
-                self._symptom_repo.add(new_symptom)
-                symptom_resps.append(new_symptom)
+            # A check-in is a patch, never a replacement for all symptoms.
+            rows = self._session.query(SymptomLog).filter_by(
+                health_profile_id=profile.id, start_date=data.log_date
+            ).with_for_update().all()
+            by_id = {row.id: row for row in rows}
+            for change in data.symptom_changes:
+                if change.remove == (change.severity is not None):
+                    raise HTTPException(422, "Choose either removal or severity.")
+                row = by_id.pop(change.id, None)
+                if not row or row.updated_at != change.updated_at:
+                    raise HTTPException(409, "This entry changed. Reload before editing.")
+                if change.remove:
+                    self._session.delete(row)
+                else:
+                    row.severity = change.severity.value
 
+            # Older clients send a snapshot without IDs. Treat existing codes
+            # as unchanged so retries and stale forms cannot overwrite detail.
+            seen = {row.symptom_code for row in rows}
+            for item in data.symptoms:
+                if item.symptom_code in seen:
+                    continue
+                seen.add(item.symptom_code)
+                self._session.add(SymptomLog(
+                    id=str(uuid4()), health_profile_id=profile.id,
+                    symptom_code=item.symptom_code, category=item.category.value,
+                    severity=item.severity.value, start_date=data.log_date,
+                    end_date=item.end_date, notes=item.notes,
+                    cycle_id=cycle_id, cycle_day=cycle_day,
+                ))
             self._session.flush()
-            if mood_resp:
-                self._session.refresh(mood_resp)
-            if energy_resp:
-                self._session.refresh(energy_resp)
-            for s in symptom_resps:
-                self._session.refresh(s)
 
-        logger.info(f"User {user_id} submitted daily check-in for {data.log_date}")
-        
-        return DailyCheckInResponse(
-            log_date=data.log_date,
-            mood=MoodLogResponse.model_validate(mood_resp) if mood_resp else None,
-            energy=EnergyLogResponse.model_validate(energy_resp) if energy_resp else None,
-            symptoms=[SymptomLogResponse.model_validate(s) for s in symptom_resps]
-        )
+        return self.get_daily_checkin(user_id, data.log_date)
 
     def get_daily_checkin(self, user_id: str, log_date: date) -> DailyCheckInResponse:
         profile = self._assert_wellness_access(user_id)

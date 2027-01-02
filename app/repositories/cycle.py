@@ -44,6 +44,16 @@ class PeriodLogRepository(BaseRepository[PeriodLog]):
             .all()
         )
 
+    def recent_as_of(self, profile_id: str, day: date, limit: int = 24) -> list[PeriodLog]:
+        """Bound by the requested local day before selecting recent starts."""
+        return (
+            self._session.query(PeriodLog)
+            .filter(PeriodLog.health_profile_id == profile_id, PeriodLog.start_date <= day)
+            .order_by(PeriodLog.start_date.desc())
+            .limit(limit)
+            .all()
+        )[::-1]
+
     def list_by_profile_asc(
         self,
         health_profile_id: str,

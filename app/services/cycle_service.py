@@ -128,24 +128,20 @@ class CycleService:
             age_policy=age_policy, profile=profile
         )
 
-        period_logs = self._period_repo.list_by_profile_asc(profile.id)
-        completed_cycles = self._cycle_repo.list_completed_by_profile(profile.id)
-
-        # Convert to engine records
+        today = today or date.today()
+        period_logs = self._period_repo.recent_as_of(profile.id, today)
         engine_logs = [
-            cycle_engine.PeriodRecord(start_date=p.start_date, end_date=p.end_date)
+            cycle_engine.PeriodRecord(
+                start_date=p.start_date,
+                end_date=p.end_date if p.end_date and p.end_date <= today else None,
+            )
             for p in period_logs
         ]
+        # A later start can turn a prior cycle into a completed one in storage.
+        # Rebuild from visible dates only, retaining the existing 12-cycle window.
         engine_cycles = [
-            cycle_engine.CycleRecord(
-                cycle_start_date=c.cycle_start_date,
-                cycle_end_date=c.cycle_end_date,
-                cycle_length_days=int(c.cycle_length_days) if c.cycle_length_days else None,
-                period_duration_days=int(c.period_duration_days) if c.period_duration_days else None,
-                is_complete=c.is_complete,
-            )
-            for c in completed_cycles
-        ]
+            c for c in cycle_engine.rebuild_cycles_from_period_logs(engine_logs) if c.is_complete
+        ][-12:]
 
         summary = cycle_engine.build_current_cycle_summary(
             period_logs=engine_logs,
@@ -162,6 +158,12 @@ class CycleService:
             completed_cycles_count=summary.completed_cycles_count,
             irregularity_observation=summary.irregularity_observation,
         )
+
+        # Keep historical records editable, but never forecast from conflicting starts.
+        if any(a.end_date and a.end_date >= b.start_date for a, b in zip(period_logs, period_logs[1:])):
+            resp.needs_period_review = True
+            resp.current_cycle_day = None
+            return resp
 
         if summary.estimated_next_period:
             resp.estimated_next_period = EstimatedDate(
@@ -323,14 +325,30 @@ class CycleService:
     # Write Methods
     # ------------------------------------------------------------------------
 
+    def _lock_periods(self, profile_id: str) -> None:
+        # Lock the parent even for the first log, before checking for overlap.
+        self._session.query(HealthProfile.id).filter_by(id=profile_id).with_for_update().one()
+
+    def _check_interval(self, profile_id: str, start: date, end: date | None,
+                        exclude_id: str | None = None) -> None:
+        if end is not None and end < start:
+            raise HTTPException(422, "End date cannot be before start date.")
+        query = self._session.query(PeriodLog.id).filter(
+            PeriodLog.health_profile_id == profile_id,
+            PeriodLog.start_date <= (end or start),
+            (PeriodLog.start_date >= start) | (PeriodLog.end_date >= start),
+        )
+        if exclude_id is not None:
+            query = query.filter(PeriodLog.id != exclude_id)
+        if query.first():
+            raise HTTPException(409, "These dates overlap a logged period. Review your period history.")
+
     def log_period(self, user_id: str, data: PeriodLogCreate) -> PeriodLogResponse:
         profile = self._assert_cycle_access(user_id)
 
-        existing = self._period_repo.get_by_profile_and_date(profile.id, data.start_date)
-        if existing:
-            raise HTTPException(409, "A period log already exists on this start date.")
-
         with transactional(self._session):
+            self._lock_periods(profile.id)
+            self._check_interval(profile.id, data.start_date, data.end_date)
             new_log = PeriodLog(
                 id=str(uuid4()),
                 health_profile_id=profile.id,
@@ -349,13 +367,13 @@ class CycleService:
         profile = self._assert_cycle_access(user_id)
 
         with transactional(self._session):
+            self._lock_periods(profile.id)
             log = self._period_repo.get_by_id_and_profile(log_id, profile.id)
             if not log:
                 raise HTTPException(404, "Period log not found")
 
             if "end_date" in data.model_fields_set:
-                if data.end_date is not None and data.end_date < log.start_date:
-                    raise HTTPException(422, "end_date cannot be before start_date")
+                self._check_interval(profile.id, log.start_date, data.end_date, log.id)
                 log.end_date = data.end_date
 
             if data.flow is not None:
@@ -372,6 +390,7 @@ class CycleService:
         profile = self._assert_cycle_access(user_id)
 
         with transactional(self._session):
+            self._lock_periods(profile.id)
             log = self._period_repo.get_by_id_and_profile(log_id, profile.id)
             if not log:
                 raise HTTPException(404, "Period log not found")

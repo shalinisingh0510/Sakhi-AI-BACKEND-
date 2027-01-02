@@ -134,12 +134,22 @@ class EnergyLogResponse(BaseModel):
 # Daily Check-In Schemas
 # ---------------------------------------------------------------------------
 
+class SymptomChange(BaseModel):
+    """Change only a symptom the user saw. Removal must be explicit."""
+    model_config = ConfigDict(extra="forbid")
+    id: str
+    updated_at: datetime
+    severity: Severity | None = None
+    remove: bool = False
+
+
 class DailyCheckInCreate(BaseModel):
     """Payload for the daily check-in flow."""
     log_date: date
     mood: Optional[MoodLogCreate] = None
     energy: Optional[EnergyLogCreate] = None
-    symptoms: list[SymptomLogCreate] = []
+    symptoms: list[SymptomLogCreate] = Field(default_factory=list)
+    symptom_changes: list[SymptomChange] = Field(default_factory=list)
 
 class DailyCheckInResponse(BaseModel):
     """Aggregate response for today's check-in."""
